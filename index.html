@@ -15,11 +15,11 @@
 
       <nav class="menu-bar">
         <button class="menu-btn" data-action="new-doc">New</button>
-        <button class="menu-btn" data-action="load-tl">Open (.tl / .json)</button>
-        <button class="menu-btn" data-action="save-tl">Save (.tl)</button>
-        <button class="menu-btn" data-action="save-json">Export (.js)</button>
+        <button class="menu-btn" data-action="load-tl">Open</button>
+        <button class="menu-btn" data-action="save-tl">Save</button>
         <button class="menu-btn" data-action="undo">Undo</button>
         <button class="menu-btn" data-action="redo">Redo</button>
+        <button class="menu-btn" data-action="free-transform">Free Transform</button>
         <button class="menu-btn" data-action="toggle-grid">Grid</button>
         <button class="menu-btn" data-action="play-pause">Play</button>
         <button class="menu-btn" data-action="about-tweenlab">About</button>
@@ -38,7 +38,8 @@
     <div class="workspace">
       <!-- Left Tools Dock -->
       <aside class="tools-dock">
-        <button class="tool-btn active" data-tool="select" title="Selection (V)">↖</button>
+        <button class="tool-btn active" data-tool="select" title="Select / Free Transform (V)">↖</button>
+        <button class="tool-btn" data-tool="transform" title="Free Transform (Q)">⤢</button>
         <button class="tool-btn" data-tool="brush" title="Brush (B)">🖌</button>
         <button class="tool-btn" data-tool="pencil" title="Pencil (Y)">✏</button>
         <button class="tool-btn" data-tool="line" title="Line (N)">／</button>
@@ -46,7 +47,7 @@
         <button class="tool-btn" data-tool="oval" title="Oval (O)">◯</button>
         <button class="tool-btn" data-tool="text" title="Text (T)">T</button>
         <button class="tool-btn" data-tool="fill" title="Paint Bucket (K)">🪣</button>
-        <button class="tool-btn" data-tool="eyedropper" title="Eyedropper (I)"> dropper</button>
+        <button class="tool-btn" data-tool="eyedropper" title="Eyedropper (I)">🧪</button>
         <button class="tool-btn" data-tool="eraser" title="Eraser (E)">🩹</button>
         <button class="tool-btn" data-tool="hand" title="Hand (H)">✋</button>
         <button class="tool-btn" data-tool="zoom" title="Zoom (Z)">🔍</button>
@@ -88,7 +89,6 @@
           <button class="insp-tab" data-panel="library">Library</button>
         </div>
 
-        <!-- Properties Panel -->
         <div class="insp-content active" id="panel-properties">
           <div class="sub-tabs">
             <button class="sub-tab active" data-sub="doc">Doc</button>
@@ -169,12 +169,11 @@
 
           <div class="sub-panel" id="sub-object">
             <div id="objectInspectorBody">
-              <p class="muted">Select an object on the stage with the Selection Tool (V) to edit transform properties.</p>
+              <p class="muted">Select an object with Free Transform (V or Q) to resize or rotate.</p>
             </div>
           </div>
         </div>
 
-        <!-- Library Panel -->
         <div class="insp-content" id="panel-library">
           <div class="library-actions">
             <button class="prop-btn" data-action="convert-symbol">+ New Symbol</button>
