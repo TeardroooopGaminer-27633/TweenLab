@@ -2,11 +2,13 @@
  * TweenLab v0.1.0 — Web Animation Studio Engine
  * Supports multi-document tabs, multi-layer keyframes, motion tweening,
  * onion skinning, vector/freehand drawing, transform selection, symbols,
- * JSON save/load, PNG/Spritesheet+XML/HTML5 player export.
+ * .tl project save/load, PNG/Spritesheet+XML/HTML5 player export,
+ * and custom keyboard shortcuts.
  */
 
 class TweenLabApp {
   constructor() {
+    this.version = "0.1.0";
     this.canvas = document.getElementById("stageCanvas");
     this.ctx = this.canvas.getContext("2d");
 
@@ -45,7 +47,9 @@ class TweenLabApp {
     this.bindCanvasEvents();
     this.bindKeyboardShortcuts();
     this.refreshAll();
-    this.log("TweenLab Engine v0.1.0 initialized. Shortcuts: V (Select), B (Brush), R (Rect), O (Oval), F6 (Keyframe), Enter (Play).");
+    this.log(
+      `TweenLab Engine v${this.version} initialized. Shortcuts: V (Select), B (Brush), R (Rect), O (Oval), Ctrl+K (Keyframe), Ctrl+T+W (Tween), Ctrl+Shift+S (Symbol), Ctrl+W+H (About), Enter (Play).`
+    );
   }
 
   /* =========================================================
@@ -53,6 +57,8 @@ class TweenLabApp {
   ========================================================= */
   createDocument(title = `Untitled-${this.documents.length + 1}`) {
     const doc = {
+      format: "tweenlab.project",
+      version: this.version,
       id: "doc_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
       title,
       width: 800,
@@ -456,7 +462,12 @@ class TweenLabApp {
 
     window.addEventListener("mouseup", () => {
       if (!this.isDrawing) return;
-      if (this.currentStroke && (this.currentStroke.type === "brush" || this.currentStroke.type === "pencil" || this.currentStroke.type === "eraser")) {
+      if (
+        this.currentStroke &&
+        (this.currentStroke.type === "brush" ||
+          this.currentStroke.type === "pencil" ||
+          this.currentStroke.type === "eraser")
+      ) {
         const xs = this.currentStroke.points.map(p => p.x);
         const ys = this.currentStroke.points.map(p => p.y);
         this.currentStroke.w = Math.max(12, Math.max(...xs) - Math.min(...xs));
@@ -831,7 +842,7 @@ class TweenLabApp {
   }
 
   setStatus(msg) {
-    document.getElementById("statusText").textContent = `${msg} • v0.1.0`;
+    document.getElementById("statusText").textContent = `${msg} • v${this.version}`;
   }
 
   log(msg) {
@@ -840,8 +851,18 @@ class TweenLabApp {
     el.scrollTop = el.scrollHeight;
   }
 
+  showAboutTweenLab() {
+    const info =
+      `TweenLab v${this.version} is an HTML5, CSS, and JavaScript web animation studio ` +
+      "with multi-layer timelines, keyframes, motion tweens, onion skinning, " +
+      ".tl project files, and PNG / Spritesheet + XML / HTML5 exports.";
+    this.setStatus("What is TweenLab?");
+    this.log(info);
+    alert(`What is TweenLab?\n\n${info}`);
+  }
+
   /* =========================================================
-     EXPORT & FILE I/O
+     EXPORT & FILE I/O (.tl)
   ========================================================= */
   downloadBlob(blob, filename) {
     const url = URL.createObjectURL(blob);
@@ -923,10 +944,25 @@ setInterval(()=>{if(frames[idx].complete)ctx.drawImage(frames[idx],0,0);idx=(idx
     this.log("Published standalone HTML5 animation file.");
   }
 
-  saveProjectJSON() {
-    const payload = JSON.stringify(this.doc, (k, v) => (k === "_imgEl" ? undefined : v), 2);
-    this.downloadBlob(new Blob([payload], { type: "application/json" }), `${this.doc.title}.json`);
-    this.log(`Saved project ${this.doc.title}.json`);
+  saveProjectTL() {
+    const projectData = {
+      format: "tweenlab.project",
+      version: this.version,
+      id: this.doc.id,
+      title: this.doc.title,
+      width: this.doc.width,
+      height: this.doc.height,
+      bgColor: this.doc.bgColor,
+      fps: this.doc.fps,
+      endFrame: this.doc.endFrame,
+      currentFrame: this.doc.currentFrame,
+      activeLayerIndex: this.doc.activeLayerIndex,
+      layers: this.doc.layers,
+      library: this.doc.library
+    };
+    const payload = JSON.stringify(projectData, (k, v) => (k === "_imgEl" ? undefined : v), 2);
+    this.downloadBlob(new Blob([payload], { type: "application/json" }), `${this.doc.title}.tl`);
+    this.log(`Saved project ${this.doc.title}.tl`);
   }
 
   /* =========================================================
@@ -1098,11 +1134,16 @@ setInterval(()=>{if(frames[idx].complete)ctx.drawImage(frames[idx],0,0);idx=(idx
       const reader = new FileReader();
       reader.onload = (ev) => {
         const parsed = JSON.parse(ev.target.result);
+        parsed.undoStack = parsed.undoStack || [];
+        parsed.redoStack = parsed.redoStack || [];
+        parsed.library = parsed.library || [];
+        parsed.currentFrame = parsed.currentFrame || 1;
+        parsed.activeLayerIndex = parsed.activeLayerIndex || 0;
         this.documents.push(parsed);
         this.activeDocIndex = this.documents.length - 1;
         this.syncStageDimensions();
         this.refreshAll();
-        this.log(`Loaded project ${parsed.title}`);
+        this.log(`Loaded project ${file.name}`);
       };
       reader.readAsText(file);
     });
@@ -1115,8 +1156,10 @@ setInterval(()=>{if(frames[idx].complete)ctx.drawImage(frames[idx],0,0);idx=(idx
   handleAction(action) {
     switch (action) {
       case "new-doc": this.createDocument(); break;
-      case "save-json": this.saveProjectJSON(); break;
-      case "load-json": document.getElementById("projectFileInput").click(); break;
+      case "save-json":
+      case "save-tl": this.saveProjectTL(); break;
+      case "load-json":
+      case "load-tl": document.getElementById("projectFileInput").click(); break;
       case "export-png":
       case "export-seq": this.exportPNG(); break;
       case "export-spritesheet": this.exportSpritesheetAndXML(); break;
@@ -1140,7 +1183,11 @@ setInterval(()=>{if(frames[idx].complete)ctx.drawImage(frames[idx],0,0);idx=(idx
       case "insert-frame": this.insertFrame(); break;
       case "remove-frame": this.removeFrame(); break;
       case "toggle-tween": this.toggleMotionTween(); break;
+      case "about-tweenlab": this.showAboutTweenLab(); break;
       case "convert-symbol": {
+        if (!this.selectedObjId) {
+          return this.setStatus("Select an object on the stage first to make a Symbol.");
+        }
         const objs = this.getResolvedObjectsForLayer(this.activeLayer, this.doc.currentFrame);
         const sel = objs.find(o => o.id === this.selectedObjId);
         if (!sel) return this.setStatus("Select an object first to convert to Symbol.");
@@ -1173,12 +1220,51 @@ setInterval(()=>{if(frames[idx].complete)ctx.drawImage(frames[idx],0,0);idx=(idx
   }
 
   bindKeyboardShortcuts() {
+    const heldKeys = new Set();
+
     window.addEventListener("keydown", (e) => {
       if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
 
       const key = e.key.toLowerCase();
-      if (e.ctrlKey && key === "z") { e.preventDefault(); this.undo(); }
-      else if (e.ctrlKey && key === "y") { e.preventDefault(); this.redo(); }
+      heldKeys.add(key);
+
+      const ctrl = e.ctrlKey || e.metaKey;
+
+      // Ctrl + Shift + S + selected item -> Make item a new Symbol
+      if (ctrl && e.shiftKey && key === "s") {
+        e.preventDefault();
+        if (!this.selectedObjId) {
+          this.setStatus("Select an item first to make a new Symbol.");
+          return;
+        }
+        this.handleAction("convert-symbol");
+        return;
+      }
+
+      // Ctrl + K -> Keyframe
+      if (ctrl && !e.shiftKey && !e.altKey && key === "k") {
+        e.preventDefault();
+        this.insertKeyframe(false);
+        return;
+      }
+
+      // Ctrl + T + W -> Motion Tween
+      if (ctrl && heldKeys.has("t") && heldKeys.has("w")) {
+        e.preventDefault();
+        this.toggleMotionTween();
+        return;
+      }
+
+      // Ctrl + W + H -> What is TweenLab?
+      if (ctrl && heldKeys.has("w") && heldKeys.has("h")) {
+        e.preventDefault();
+        this.showAboutTweenLab();
+        return;
+      }
+
+      // Standard shortcuts
+      if (ctrl && key === "z") { e.preventDefault(); this.undo(); }
+      else if (ctrl && key === "y") { e.preventDefault(); this.redo(); }
       else if (e.key === "Enter") { e.preventDefault(); this.togglePlay(); }
       else if (e.key === "Delete" || e.key === "Backspace") { this.deleteSelectedObject(); }
       else if (e.key === "F5") { e.preventDefault(); this.insertFrame(); }
@@ -1187,7 +1273,7 @@ setInterval(()=>{if(frames[idx].complete)ctx.drawImage(frames[idx],0,0);idx=(idx
       else if (e.key === "F8") { e.preventDefault(); this.handleAction("convert-symbol"); }
       else if (key === ",") { this.goToFrame(this.doc.currentFrame - 1); }
       else if (key === ".") { this.goToFrame(this.doc.currentFrame + 1); }
-      else {
+      else if (!ctrl && !e.altKey) {
         const toolMap = {
           v: "select", b: "brush", y: "pencil", n: "line",
           r: "rect", o: "oval", t: "text", k: "fill",
@@ -1197,6 +1283,14 @@ setInterval(()=>{if(frames[idx].complete)ctx.drawImage(frames[idx],0,0);idx=(idx
           document.querySelector(`.tool-btn[data-tool="${toolMap[key]}"]`)?.click();
         }
       }
+    });
+
+    window.addEventListener("keyup", (e) => {
+      heldKeys.delete(e.key.toLowerCase());
+    });
+
+    window.addEventListener("blur", () => {
+      heldKeys.clear();
     });
   }
 }
