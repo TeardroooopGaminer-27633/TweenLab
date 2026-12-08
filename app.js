@@ -83,6 +83,7 @@ class TweenLab {
       case "export-webm":
         this.exportVideoWebM();
         break;
+      case "save-json":
       case "export-json":
         this.exportJSON();
         break;
@@ -238,6 +239,10 @@ class TweenLab {
   }
 
   downloadBlob(blob, filename) {
+    if (!blob) {
+      this.log(`Export failed for ${filename}: empty file data.`);
+      return;
+    }
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
