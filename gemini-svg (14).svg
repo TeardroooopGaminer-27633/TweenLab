@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="TweenLab Logo">
+  <defs>
+    
+    <linearGradient id="flash8BadgeGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffd54f" />
+      <stop offset="48%" stop-color="#ffb300" />
+      <stop offset="100%" stop-color="#e65100" />
+    </linearGradient>
+
+    
+    <linearGradient id="innerSheen" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.35" />
+      <stop offset="55%" stop-color="#ffffff" stop-opacity="0.04" />
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.18" />
+    </linearGradient>
+
+    
+    <filter id="tlShadow" x="-15%" y="-15%" width="135%" height="135%">
+      <feDropShadow dx="0" dy="4" stdDeviation="3" flood-color="#3e1400" flood-opacity="0.55" />
+    </filter>
+  </defs>
+
+  
+  <rect x="14" y="14" width="228" height="228" rx="18" ry="18" fill="#1e1610" stroke="#000000" stroke-width="4" />
+
+  
+  <rect x="22" y="22" width="212" height="212" rx="13" ry="13" fill="url(#flash8BadgeGrad)" />
+
+  
+  <rect x="22" y="22" width="212" height="212" rx="13" ry="13" fill="url(#innerSheen)" />
+
+  
+  <rect x="25" y="25" width="206" height="206" rx="11" ry="11" fill="none" stroke="#fff3c4" stroke-opacity="0.45" stroke-width="1.5" />
+
+  
+  <g filter="url(#tlShadow)" fill="#fffdf7" stroke="#4a1900" stroke-width="2.5" stroke-linejoin="round">
+    
+    <path d="M 52 72 H 158 V 101 H 121 V 188 H 89 V 101 H 52 Z" />
+    
+    <path d="M 164 66 H 194 V 161 C 194 166 197 168 202 168 H 207 V 189 C 202 190 196 191 190 191 C 173 191 164 182 164 164 Z" />
+  </g>
+</svg>
