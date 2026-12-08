@@ -1,11 +1,11 @@
 /**
- * Tearmation — Complete Web Animation Studio Engine
+ * TweenLab v0.1.0 — Web Animation Studio Engine
  * Supports multi-document tabs, multi-layer keyframes, motion tweening,
  * onion skinning, vector/freehand drawing, transform selection, symbols,
- * JSON save/load, PNG/Spritesheet+XML/WebM/HTML5 player export.
+ * JSON save/load, PNG/Spritesheet+XML/HTML5 player export.
  */
 
-class TearmationApp {
+class TweenLabApp {
   constructor() {
     this.canvas = document.getElementById("stageCanvas");
     this.ctx = this.canvas.getContext("2d");
@@ -45,7 +45,7 @@ class TearmationApp {
     this.bindCanvasEvents();
     this.bindKeyboardShortcuts();
     this.refreshAll();
-    this.log("Tearmation ready. Shortcuts: V (Select), B (Brush), R (Rect), O (Oval), F6 (Keyframe), Enter (Play).");
+    this.log("TweenLab Engine v0.1.0 initialized. Shortcuts: V (Select), B (Brush), R (Rect), O (Oval), F6 (Keyframe), Enter (Play).");
   }
 
   /* =========================================================
@@ -82,7 +82,6 @@ class TearmationApp {
       name,
       visible: true,
       locked: false,
-      // keyframes map: frameNumber (1-based) -> { objects: [], tween: false }
       keyframes: {
         1: { objects: [], tween: false }
       }
@@ -381,7 +380,7 @@ class TearmationApp {
       }
 
       if (this.tool === "text") {
-        const text = prompt("Enter stage text:", "Tearmation!");
+        const text = prompt("Enter stage text:", "TweenLab!");
         if (!text) return;
         this.pushUndo();
         const kf = this.ensureEditableKeyframe(this.activeLayer, this.doc.currentFrame);
@@ -402,7 +401,6 @@ class TearmationApp {
         return;
       }
 
-      // Drawing tools
       this.pushUndo();
       const kf = this.ensureEditableKeyframe(this.activeLayer, this.doc.currentFrame);
       this.isDrawing = true;
@@ -492,7 +490,6 @@ class TearmationApp {
     ctx.fillStyle = this.doc.bgColor;
     ctx.fillRect(0, 0, this.doc.width, this.doc.height);
 
-    // Optional Grid
     if (includeGuides && this.showGrid) {
       ctx.strokeStyle = "rgba(0,0,0,0.08)";
       ctx.lineWidth = 1;
@@ -504,7 +501,6 @@ class TearmationApp {
       }
     }
 
-    // Onion Skin (Previous Frame & Next Frame)
     if (includeGuides && this.onionSkin && !this.isPlaying) {
       if (frame > 1) {
         this.drawAllLayersAtFrame(ctx, frame - 1, 0.22, "#ff3b30");
@@ -514,10 +510,8 @@ class TearmationApp {
       }
     }
 
-    // Active Frame Layers (bottom-to-top)
     this.drawAllLayersAtFrame(ctx, frame, 1, null);
 
-    // Selection Bounding Box
     if (includeGuides && this.selectedObjId && !this.isPlaying) {
       const objs = this.getResolvedObjectsForLayer(this.activeLayer, frame);
       const sel = objs.find(o => o.id === this.selectedObjId);
@@ -531,7 +525,6 @@ class TearmationApp {
       }
     }
 
-    // Camera Safe Frame
     if (includeGuides && this.showCamera) {
       ctx.save();
       ctx.strokeStyle = "#ff9800";
@@ -544,7 +537,6 @@ class TearmationApp {
   }
 
   drawAllLayersAtFrame(ctx, frame, alphaMultiplier, tintColor) {
-    // Render bottom layer first
     for (let i = this.doc.layers.length - 1; i >= 0; i--) {
       const layer = this.doc.layers[i];
       if (!layer.visible) continue;
@@ -657,7 +649,6 @@ class TearmationApp {
   }
 
   renderTimeline() {
-    // Layers list
     const layersList = document.getElementById("layersList");
     layersList.innerHTML = "";
     this.doc.layers.forEach((layer, idx) => {
@@ -688,7 +679,6 @@ class TearmationApp {
       layersList.appendChild(row);
     });
 
-    // Ruler
     const ruler = document.getElementById("timelineRuler");
     ruler.innerHTML = "";
     for (let f = 1; f <= this.MAX_TIMELINE_FRAMES; f++) {
@@ -699,7 +689,6 @@ class TearmationApp {
       ruler.appendChild(cell);
     }
 
-    // Frames Matrix
     const matrix = document.getElementById("framesMatrix");
     matrix.innerHTML = "";
     this.doc.layers.forEach((layer, lIdx) => {
@@ -842,7 +831,7 @@ class TearmationApp {
   }
 
   setStatus(msg) {
-    document.getElementById("statusText").textContent = msg;
+    document.getElementById("statusText").textContent = `${msg} • v0.1.0`;
   }
 
   log(msg) {
@@ -917,7 +906,7 @@ class TearmationApp {
 
     const html = `<!DOCTYPE html>
 <html>
-<head><meta charset="UTF-8"><title>${this.doc.title} — Tearmation Player</title>
+<head><meta charset="UTF-8"><title>${this.doc.title} — TweenLab Player</title>
 <style>body{margin:0;background:#111;display:flex;justify-content:center;align-items:center;height:100vh}canvas{box-shadow:0 0 24px #000}</style>
 </head>
 <body>
@@ -944,7 +933,6 @@ setInterval(()=>{if(frames[idx].complete)ctx.drawImage(frames[idx],0,0);idx=(idx
      UI EVENT WIRING & KEYBOARD SHORTCUTS
   ========================================================= */
   bindUIEvents() {
-    // Tool selection
     document.querySelectorAll(".tool-btn").forEach(btn => {
       btn.addEventListener("click", () => {
         document.querySelectorAll(".tool-btn").forEach(b => b.classList.remove("active"));
@@ -954,7 +942,6 @@ setInterval(()=>{if(frames[idx].complete)ctx.drawImage(frames[idx],0,0);idx=(idx
       });
     });
 
-    // Colors
     document.getElementById("strokeColor").addEventListener("input", (e) => (this.strokeColor = e.target.value));
     document.getElementById("fillColor").addEventListener("input", (e) => (this.fillColor = e.target.value));
     document.getElementById("btnSwapColors").addEventListener("click", () => {
@@ -963,7 +950,6 @@ setInterval(()=>{if(frames[idx].complete)ctx.drawImage(frames[idx],0,0);idx=(idx
       document.getElementById("fillColor").value = this.fillColor;
     });
 
-    // Inspector Tabs
     document.querySelectorAll(".insp-tab").forEach(tab => {
       tab.addEventListener("click", () => {
         document.querySelectorAll(".insp-tab, .insp-content").forEach(el => el.classList.remove("active"));
@@ -980,7 +966,6 @@ setInterval(()=>{if(frames[idx].complete)ctx.drawImage(frames[idx],0,0);idx=(idx
       });
     });
 
-    // Timeline Tabs
     document.querySelectorAll(".tl-tab").forEach(tab => {
       tab.addEventListener("click", () => {
         document.querySelectorAll(".tl-tab, .timeline-body").forEach(el => el.classList.remove("active"));
@@ -989,7 +974,6 @@ setInterval(()=>{if(frames[idx].complete)ctx.drawImage(frames[idx],0,0);idx=(idx
       });
     });
 
-    // Document Settings Inputs
     document.getElementById("docWidth").addEventListener("change", (e) => {
       this.doc.width = Number(e.target.value);
       this.syncStageDimensions();
@@ -1013,7 +997,6 @@ setInterval(()=>{if(frames[idx].complete)ctx.drawImage(frames[idx],0,0);idx=(idx
       this.refreshAll();
     });
 
-    // Tool Settings
     document.getElementById("strokeSize").addEventListener("input", (e) => {
       this.strokeSize = Number(e.target.value);
       document.getElementById("strokeSizeVal").textContent = `${this.strokeSize}px`;
@@ -1026,12 +1009,10 @@ setInterval(()=>{if(frames[idx].complete)ctx.drawImage(frames[idx],0,0);idx=(idx
       this.fontSize = Number(e.target.value);
     });
 
-    // Zoom & Stage Controls
     document.getElementById("zoomSelect").addEventListener("change", (e) => this.setZoom(Number(e.target.value)));
     document.getElementById("btnCenterStage").addEventListener("click", () => this.setZoom(1));
     document.getElementById("btnAddTab").addEventListener("click", () => this.createDocument());
 
-    // Timeline Buttons
     document.getElementById("btnAddLayer").addEventListener("click", () => {
       this.pushUndo();
       this.doc.layers.unshift(this.createLayerObject(`Layer ${this.doc.layers.length + 1}`));
@@ -1059,7 +1040,6 @@ setInterval(()=>{if(frames[idx].complete)ctx.drawImage(frames[idx],0,0);idx=(idx
       this.renderStage();
     });
 
-    // Preset Assets
     document.querySelectorAll("[data-preset]").forEach(btn => {
       btn.addEventListener("click", () => {
         this.pushUndo();
@@ -1084,7 +1064,6 @@ setInterval(()=>{if(frames[idx].complete)ctx.drawImage(frames[idx],0,0);idx=(idx
       });
     });
 
-    // Image Import to Library
     document.getElementById("btnImportImg").addEventListener("click", () => {
       document.getElementById("imgFileInput").click();
     });
@@ -1113,7 +1092,6 @@ setInterval(()=>{if(frames[idx].complete)ctx.drawImage(frames[idx],0,0);idx=(idx
       reader.readAsDataURL(file);
     });
 
-    // Project JSON Open
     document.getElementById("projectFileInput").addEventListener("change", (e) => {
       const file = e.target.files[0];
       if (!file) return;
@@ -1129,7 +1107,6 @@ setInterval(()=>{if(frames[idx].complete)ctx.drawImage(frames[idx],0,0);idx=(idx
       reader.readAsText(file);
     });
 
-    // Unified Action Router (Menu Bar, Properties Publish Buttons, Timeline Actions)
     document.querySelectorAll("[data-action]").forEach(el => {
       el.addEventListener("click", () => this.handleAction(el.dataset.action));
     });
@@ -1225,5 +1202,5 @@ setInterval(()=>{if(frames[idx].complete)ctx.drawImage(frames[idx],0,0);idx=(idx
 }
 
 window.addEventListener("DOMContentLoaded", () => {
-  window.tearmation = new TearmationApp();
+  window.tweenlab = new TweenLabApp();
 });
