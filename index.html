@@ -6,7 +6,6 @@
   <title>TweenLab — Web Animation Studio</title>
   <link rel="stylesheet" href="main.css" />
   <style>
-    /* Ensure bottom dock stays visible and Timeline/Output bodies size cleanly */
     .app-shell {
       height: 100vh;
       display: flex;
@@ -25,8 +24,8 @@
       overflow: auto;
     }
     .bottom-dock {
-      height: 195px;
-      min-height: 150px;
+      height: 200px;
+      min-height: 155px;
       flex-shrink: 0;
       display: flex;
       flex-direction: column;
@@ -36,13 +35,62 @@
       display: none;
       flex: 1;
       min-height: 0;
-      overflow: auto;
+      overflow: hidden;
     }
     .timeline-body.active {
       display: flex;
+      flex-direction: row;
+      align-items: stretch;
     }
     #tl-output.active {
       display: block;
+      overflow: auto;
+    }
+    .layers-pane {
+      width: 170px;
+      flex-shrink: 0;
+      overflow-y: auto;
+    }
+    .frames-pane {
+      flex: 1;
+      min-width: 0;
+      position: relative;
+      overflow: auto;
+    }
+    #timelineRuler {
+      display: flex;
+      flex-direction: row;
+      flex-wrap: nowrap;
+      width: max-content;
+      height: 22px;
+      line-height: 22px;
+    }
+    .ruler-cell {
+      width: 24px;
+      min-width: 24px;
+      flex-shrink: 0;
+      text-align: center;
+      box-sizing: border-box;
+    }
+    #framesMatrix {
+      width: max-content;
+    }
+    .frame-track {
+      display: flex;
+      flex-direction: row;
+      flex-wrap: nowrap;
+      width: max-content;
+      height: 26px;
+    }
+    .frame-cell {
+      width: 24px;
+      min-width: 24px;
+      height: 26px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-sizing: border-box;
     }
     .output-console {
       margin: 0;
