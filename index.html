@@ -5,6 +5,55 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>TweenLab — Web Animation Studio</title>
   <link rel="stylesheet" href="main.css" />
+  <style>
+    /* Ensure bottom dock stays visible and Timeline/Output bodies size cleanly */
+    .app-shell {
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .workspace {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      overflow: hidden;
+    }
+    .stage-area,
+    .inspector {
+      min-height: 0;
+      overflow: auto;
+    }
+    .bottom-dock {
+      height: 195px;
+      min-height: 150px;
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .timeline-body {
+      display: none;
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+    }
+    .timeline-body.active {
+      display: flex;
+    }
+    #tl-output.active {
+      display: block;
+    }
+    .output-console {
+      margin: 0;
+      padding: 8px 12px;
+      height: 100%;
+      overflow: auto;
+      font-family: Consolas, monospace;
+      font-size: 12px;
+      white-space: pre-wrap;
+    }
+  </style>
 </head>
 <body>
   <div class="app-shell">
@@ -25,7 +74,7 @@
         <button class="menu-btn" data-action="about-tweenlab">About</button>
       </nav>
 
-      <div class="status-text" id="statusText">Ready • v0.1.0</div>
+      <div class="status-text" id="statusText">Ready • v1.0.0</div>
     </header>
 
     <!-- Document Tabs -->
@@ -99,7 +148,7 @@
           <div class="sub-panel active" id="sub-doc">
             <div class="prop-header">
               <strong id="propDocTitle">Untitled-1</strong>
-              <div>TweenLab 0.1.0 Document</div>
+              <div>TweenLab 1.0.0 Document</div>
             </div>
 
             <div class="prop-group">
