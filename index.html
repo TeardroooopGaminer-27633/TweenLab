@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <title>Tearmation</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #2b2b2b;
+        --p: #323232;
+        --p2: #3b3b3b;
+        --pb: #434343;
+        --tx: #d8d8d8;
+        --mu: #8e8e8e;
+        --bd: #1d1d1d;
+        --ac: #2d8ceb;
+        --sel: #2468c8;
+        --ks: #4c4c4c;
+        --tw: #4a6590;
+        box-sizing: border-box;
+        padding-top: env(safe-area-inset-top, 0px);
+        padding-bottom: env(safe-area-inset-bottom, 0px);
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        background: var(--bg);
+        color: var(--tx);
+        font:
+          12px "Segoe UI",
+          system-ui,
+          sans-serif;
+      }
+      button,
+      input,
+      select {
+        font: inherit;
+        color: var(--tx);
+        background: #292929;
+        border: 1px solid var(--bd);
+        border-radius: 3px;
+        padding: 3px 6px;
+      }
+      button {
+        background: #3d3d3d;
+        cursor: pointer;
+      }
+      button:hover {
+        background: #4a4a4a;
+      }
+      button.on {
+        background: #555;
+        border-color: var(--ac);
+      }
+      button:disabled {
+        cursor: default;
+      }
+      :focus-visible {
+        outline: 2px solid var(--ac);
+        outline-offset: 1px;
+      }
+      input[type="color"] {
+        padding: 0;
+        height: 22px;
+        width: 100%;
+      }
+      input[type="checkbox"] {
+        width: auto;
+      }
+      input[type="number"] {
+        min-width: 0;
+        width: 100%;
+      }
+      #app {
+        display: grid;
+        height: 100%;
+        grid-template: "menu menu menu" 26px "dtab dtab props" 24px "scn scn props" 28px "tbar stage props" 1fr "tl tl props" 230px/42px 1fr 270px;
+      }
+      #app.nop {
+        grid-template-columns: 42px 1fr 0;
+      }
+      #app.nop #props {
+        display: none;
+      }
+      #app.notl {
+        grid-template-rows: 26px 24px 28px 1fr 0;
+      }
+      #app.notl #tl {
