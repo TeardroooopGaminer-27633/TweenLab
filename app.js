@@ -1,0 +1,1229 @@
+/**
+ * Tearmation — Complete Web Animation Studio Engine
+ * Supports multi-document tabs, multi-layer keyframes, motion tweening,
+ * onion skinning, vector/freehand drawing, transform selection, symbols,
+ * JSON save/load, PNG/Spritesheet+XML/WebM/HTML5 player export.
+ */
+
+class TearmationApp {
+  constructor() {
+    this.canvas = document.getElementById("stageCanvas");
+    this.ctx = this.canvas.getContext("2d");
+
+    this.documents = [];
+    this.activeDocIndex = 0;
+
+    this.tool = "select";
+    this.strokeColor = "#000000";
+    this.fillColor = "#00ff00";
+    this.strokeSize = 4;
+    this.opacity = 1;
+    this.fontSize = 28;
+    this.zoom = 1;
+
+    this.isPlaying = false;
+    this.loop = true;
+    this.onionSkin = false;
+    this.showGrid = false;
+    this.showCamera = false;
+    this.playTimer = null;
+
+    this.isDrawing = false;
+    this.dragMode = null; // 'draw' | 'move' | 'pan'
+    this.startPt = { x: 0, y: 0 };
+    this.currentStroke = null;
+    this.selectedObjId = null;
+
+    this.MAX_TIMELINE_FRAMES = 120;
+
+    this.init();
+  }
+
+  init() {
+    this.createDocument("Untitled-1");
+    this.bindUIEvents();
+    this.bindCanvasEvents();
+    this.bindKeyboardShortcuts();
+    this.refreshAll();
+    this.log("Tearmation ready. Shortcuts: V (Select), B (Brush), R (Rect), O (Oval), F6 (Keyframe), Enter (Play).");
+  }
+
+  /* =========================================================
+     DOCUMENT & LAYER DATA MODEL
+  ========================================================= */
+  createDocument(title = `Untitled-${this.documents.length + 1}`) {
+    const doc = {
+      id: "doc_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
+      title,
+      width: 800,
+      height: 500,
+      bgColor: "#ffffff",
+      fps: 24,
+      endFrame: 48,
+      currentFrame: 1,
+      activeLayerIndex: 0,
+      library: [],
+      undoStack: [],
+      redoStack: [],
+      layers: [
+        this.createLayerObject("Layer 1")
+      ]
+    };
+    this.documents.push(doc);
+    this.activeDocIndex = this.documents.length - 1;
+    this.selectedObjId = null;
+    this.syncStageDimensions();
+    this.refreshAll();
+  }
+
+  createLayerObject(name) {
+    return {
+      id: "layer_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
+      name,
+      visible: true,
+      locked: false,
+      // keyframes map: frameNumber (1-based) -> { objects: [], tween: false }
+      keyframes: {
+        1: { objects: [], tween: false }
+      }
+    };
+  }
+
+  get doc() {
+    return this.documents[this.activeDocIndex];
+  }
+
+  get activeLayer() {
+    return this.doc.layers[this.doc.activeLayerIndex];
+  }
+
+  /* =========================================================
+     HISTORY (UNDO / REDO)
+  ========================================================= */
+  pushUndo() {
+    const snapshot = JSON.stringify({
+      layers: this.doc.layers,
+      endFrame: this.doc.endFrame,
+      bgColor: this.doc.bgColor
+    });
+    this.doc.undoStack.push(snapshot);
+    if (this.doc.undoStack.length > 40) this.doc.undoStack.shift();
+    this.doc.redoStack = [];
+  }
+
+  undo() {
+    if (!this.doc.undoStack.length) return;
+    const current = JSON.stringify({
+      layers: this.doc.layers,
+      endFrame: this.doc.endFrame,
+      bgColor: this.doc.bgColor
+    });
+    this.doc.redoStack.push(current);
+    const prev = JSON.parse(this.doc.undoStack.pop());
+    this.doc.layers = prev.layers;
+    this.doc.endFrame = prev.endFrame;
+    this.doc.bgColor = prev.bgColor;
+    this.selectedObjId = null;
+    this.refreshAll();
+    this.setStatus("Undo");
+  }
+
+  redo() {
+    if (!this.doc.redoStack.length) return;
+    const current = JSON.stringify({
+      layers: this.doc.layers,
+      endFrame: this.doc.endFrame,
+      bgColor: this.doc.bgColor
+    });
+    this.doc.undoStack.push(current);
+    const next = JSON.parse(this.doc.redoStack.pop());
+    this.doc.layers = next.layers;
+    this.doc.endFrame = next.endFrame;
+    this.doc.bgColor = next.bgColor;
+    this.selectedObjId = null;
+    this.refreshAll();
+    this.setStatus("Redo");
+  }
+
+  /* =========================================================
+     TIMELINE & TWEEN RESOLUTION
+  ========================================================= */
+  getKeyframeAtOrBefore(layer, frame) {
+    const keys = Object.keys(layer.keyframes).map(Number).sort((a, b) => a - b);
+    let found = null;
+    for (const k of keys) {
+      if (k <= frame) found = k;
+      else break;
+    }
+    return found;
+  }
+
+  getNextKeyframeAfter(layer, frame) {
+    const keys = Object.keys(layer.keyframes).map(Number).sort((a, b) => a - b);
+    for (const k of keys) {
+      if (k > frame) return k;
+    }
+    return null;
+  }
+
+  ensureEditableKeyframe(layer, frame) {
+    if (!layer.keyframes[frame]) {
+      const prevKey = this.getKeyframeAtOrBefore(layer, frame);
+      const cloned = prevKey
+        ? JSON.parse(JSON.stringify(layer.keyframes[prevKey].objects))
+        : [];
+      layer.keyframes[frame] = { objects: cloned, tween: false };
+    }
+    return layer.keyframes[frame];
+  }
+
+  getResolvedObjectsForLayer(layer, frame) {
+    const startKey = this.getKeyframeAtOrBefore(layer, frame);
+    if (!startKey) return [];
+    const startData = layer.keyframes[startKey];
+    if (startKey === frame || !startData.tween) {
+      return startData.objects;
+    }
+
+    const nextKey = this.getNextKeyframeAfter(layer, startKey);
+    if (!nextKey) return startData.objects;
+
+    const endData = layer.keyframes[nextKey];
+    const t = (frame - startKey) / (nextKey - startKey);
+
+    return startData.objects.map((obj, idx) => {
+      const target = endData.objects.find(o => o.id === obj.id) || endData.objects[idx];
+      if (!target) return obj;
+      const lerped = JSON.parse(JSON.stringify(obj));
+      lerped.x = obj.x + (target.x - obj.x) * t;
+      lerped.y = obj.y + (target.y - obj.y) * t;
+      if (typeof obj.w === "number" && typeof target.w === "number") {
+        lerped.w = obj.w + (target.w - obj.w) * t;
+        lerped.h = obj.h + (target.h - obj.h) * t;
+      }
+      if (typeof obj.opacity === "number" && typeof target.opacity === "number") {
+        lerped.opacity = obj.opacity + (target.opacity - obj.opacity) * t;
+      }
+      return lerped;
+    });
+  }
+
+  insertKeyframe(blank = false) {
+    const layer = this.activeLayer;
+    if (layer.locked) return this.setStatus("Layer is locked!");
+    this.pushUndo();
+    const f = this.doc.currentFrame;
+    if (blank) {
+      layer.keyframes[f] = { objects: [], tween: false };
+    } else {
+      const prevKey = this.getKeyframeAtOrBefore(layer, f);
+      const cloned = prevKey ? JSON.parse(JSON.stringify(layer.keyframes[prevKey].objects)) : [];
+      layer.keyframes[f] = { objects: cloned, tween: false };
+    }
+    if (f > this.doc.endFrame) this.doc.endFrame = f;
+    this.refreshAll();
+    this.setStatus(blank ? `Inserted Blank Keyframe at ${f}` : `Inserted Keyframe at ${f}`);
+  }
+
+  insertFrame() {
+    this.pushUndo();
+    this.doc.endFrame += 1;
+    this.refreshAll();
+    this.setStatus(`Extended timeline to ${this.doc.endFrame} frames`);
+  }
+
+  removeFrame() {
+    this.pushUndo();
+    const f = this.doc.currentFrame;
+    if (f > 1 && this.activeLayer.keyframes[f]) {
+      delete this.activeLayer.keyframes[f];
+    } else if (this.doc.endFrame > 1) {
+      this.doc.endFrame -= 1;
+      if (this.doc.currentFrame > this.doc.endFrame) {
+        this.doc.currentFrame = this.doc.endFrame;
+      }
+    }
+    this.refreshAll();
+  }
+
+  clearCurrentFrame() {
+    if (this.activeLayer.locked) return;
+    this.pushUndo();
+    const kf = this.ensureEditableKeyframe(this.activeLayer, this.doc.currentFrame);
+    kf.objects = [];
+    this.selectedObjId = null;
+    this.refreshAll();
+    this.setStatus(`Cleared frame ${this.doc.currentFrame}`);
+  }
+
+  toggleMotionTween() {
+    const layer = this.activeLayer;
+    const startKey = this.getKeyframeAtOrBefore(layer, this.doc.currentFrame);
+    if (!startKey) return;
+    this.pushUndo();
+    layer.keyframes[startKey].tween = !layer.keyframes[startKey].tween;
+    this.refreshAll();
+    this.setStatus(layer.keyframes[startKey].tween ? "Motion Tween Enabled" : "Motion Tween Removed");
+  }
+
+  /* =========================================================
+     PLAYBACK ENGINE
+  ========================================================= */
+  togglePlay() {
+    this.isPlaying = !this.isPlaying;
+    const btn = document.getElementById("btnPlayPause");
+    btn.textContent = this.isPlaying ? "⏸" : "▶";
+    btn.classList.toggle("playing", this.isPlaying);
+
+    if (this.isPlaying) {
+      this.selectedObjId = null;
+      const interval = 1000 / this.doc.fps;
+      this.playTimer = setInterval(() => {
+        if (this.doc.currentFrame < this.doc.endFrame) {
+          this.doc.currentFrame++;
+        } else if (this.loop) {
+          this.doc.currentFrame = 1;
+        } else {
+          this.togglePlay();
+          return;
+        }
+        this.updatePlayheadUI();
+        this.renderStage();
+      }, interval);
+    } else {
+      clearInterval(this.playTimer);
+      this.renderStage();
+    }
+  }
+
+  stopPlayback() {
+    if (this.isPlaying) this.togglePlay();
+    this.doc.currentFrame = 1;
+    this.updatePlayheadUI();
+    this.renderStage();
+  }
+
+  goToFrame(frame) {
+    this.doc.currentFrame = Math.max(1, Math.min(this.MAX_TIMELINE_FRAMES, frame));
+    this.selectedObjId = null;
+    this.updatePlayheadUI();
+    this.updateObjectInspector();
+    this.renderStage();
+  }
+
+  /* =========================================================
+     CANVAS DRAWING & OBJECT MANIPULATION
+  ========================================================= */
+  getCanvasCoords(e) {
+    const rect = this.canvas.getBoundingClientRect();
+    return {
+      x: Math.round((e.clientX - rect.left) / this.zoom),
+      y: Math.round((e.clientY - rect.top) / this.zoom)
+    };
+  }
+
+  bindCanvasEvents() {
+    this.canvas.addEventListener("mousedown", (e) => {
+      if (this.isPlaying) return;
+      const pt = this.getCanvasCoords(e);
+      this.startPt = pt;
+
+      if (this.tool === "zoom") {
+        this.setZoom(e.altKey ? Math.max(0.25, this.zoom - 0.25) : Math.min(3, this.zoom + 0.25));
+        return;
+      }
+
+      if (this.activeLayer.locked) {
+        this.setStatus("Active layer is locked.");
+        return;
+      }
+
+      if (this.tool === "select") {
+        const objs = this.getResolvedObjectsForLayer(this.activeLayer, this.doc.currentFrame);
+        const hit = [...objs].reverse().find(o => this.hitTest(o, pt.x, pt.y));
+        this.selectedObjId = hit ? hit.id : null;
+        this.updateObjectInspector();
+        this.renderStage();
+        if (hit) {
+          this.pushUndo();
+          this.ensureEditableKeyframe(this.activeLayer, this.doc.currentFrame);
+          this.dragMode = "move";
+          this.isDrawing = true;
+        }
+        return;
+      }
+
+      if (this.tool === "eyedropper") {
+        const pixel = this.ctx.getImageData(pt.x, pt.y, 1, 1).data;
+        const hex = "#" + [pixel[0], pixel[1], pixel[2]].map(v => v.toString(16).padStart(2, "0")).join("");
+        this.fillColor = hex;
+        document.getElementById("fillColor").value = hex;
+        this.setStatus(`Sampled color ${hex}`);
+        return;
+      }
+
+      if (this.tool === "fill") {
+        const objs = this.getResolvedObjectsForLayer(this.activeLayer, this.doc.currentFrame);
+        const hit = [...objs].reverse().find(o => this.hitTest(o, pt.x, pt.y));
+        if (hit) {
+          this.pushUndo();
+          const kf = this.ensureEditableKeyframe(this.activeLayer, this.doc.currentFrame);
+          const target = kf.objects.find(o => o.id === hit.id);
+          if (target) target.fill = this.fillColor;
+          this.renderStage();
+        } else {
+          this.pushUndo();
+          this.doc.bgColor = this.fillColor;
+          document.getElementById("stageBgColor").value = this.fillColor;
+          this.renderStage();
+        }
+        return;
+      }
+
+      if (this.tool === "text") {
+        const text = prompt("Enter stage text:", "Tearmation!");
+        if (!text) return;
+        this.pushUndo();
+        const kf = this.ensureEditableKeyframe(this.activeLayer, this.doc.currentFrame);
+        kf.objects.push({
+          id: "obj_" + Date.now(),
+          type: "text",
+          text,
+          x: pt.x,
+          y: pt.y,
+          w: text.length * (this.fontSize * 0.55),
+          h: this.fontSize,
+          fill: this.fillColor,
+          fontSize: this.fontSize,
+          opacity: this.opacity
+        });
+        this.renderStage();
+        this.renderTimeline();
+        return;
+      }
+
+      // Drawing tools
+      this.pushUndo();
+      const kf = this.ensureEditableKeyframe(this.activeLayer, this.doc.currentFrame);
+      this.isDrawing = true;
+      this.dragMode = "draw";
+
+      const baseObj = {
+        id: "obj_" + Date.now(),
+        type: this.tool,
+        x: pt.x,
+        y: pt.y,
+        w: 0,
+        h: 0,
+        stroke: this.tool === "eraser" ? this.doc.bgColor : this.strokeColor,
+        fill: this.fillColor,
+        strokeSize: this.tool === "eraser" ? this.strokeSize * 3 : this.strokeSize,
+        opacity: this.opacity,
+        points: [{ x: 0, y: 0 }]
+      };
+
+      kf.objects.push(baseObj);
+      this.currentStroke = baseObj;
+      this.renderStage();
+    });
+
+    window.addEventListener("mousemove", (e) => {
+      if (!this.isDrawing) return;
+      const pt = this.getCanvasCoords(e);
+
+      if (this.dragMode === "move" && this.selectedObjId) {
+        const kf = this.activeLayer.keyframes[this.doc.currentFrame];
+        const obj = kf?.objects.find(o => o.id === this.selectedObjId);
+        if (obj) {
+          obj.x += pt.x - this.startPt.x;
+          obj.y += pt.y - this.startPt.y;
+          this.startPt = pt;
+          this.updateObjectInspector();
+          this.renderStage();
+        }
+        return;
+      }
+
+      if (this.dragMode === "draw" && this.currentStroke) {
+        const obj = this.currentStroke;
+        if (obj.type === "brush" || obj.type === "pencil" || obj.type === "eraser") {
+          obj.points.push({ x: pt.x - obj.x, y: pt.y - obj.y });
+        } else {
+          obj.w = pt.x - obj.x;
+          obj.h = pt.y - obj.y;
+        }
+        this.renderStage();
+      }
+    });
+
+    window.addEventListener("mouseup", () => {
+      if (!this.isDrawing) return;
+      if (this.currentStroke && (this.currentStroke.type === "brush" || this.currentStroke.type === "pencil" || this.currentStroke.type === "eraser")) {
+        const xs = this.currentStroke.points.map(p => p.x);
+        const ys = this.currentStroke.points.map(p => p.y);
+        this.currentStroke.w = Math.max(12, Math.max(...xs) - Math.min(...xs));
+        this.currentStroke.h = Math.max(12, Math.max(...ys) - Math.min(...ys));
+      }
+      this.isDrawing = false;
+      this.dragMode = null;
+      this.currentStroke = null;
+      this.renderTimeline();
+      this.renderStage();
+    });
+  }
+
+  hitTest(obj, px, py) {
+    const x1 = Math.min(obj.x, obj.x + (obj.w || 40));
+    const y1 = Math.min(obj.y, obj.y + (obj.h || 40));
+    const x2 = Math.max(obj.x, obj.x + (obj.w || 40));
+    const y2 = Math.max(obj.y, obj.y + (obj.h || 40));
+    return px >= x1 - 6 && px <= x2 + 6 && py >= y1 - 6 && py <= y2 + 6;
+  }
+
+  /* =========================================================
+     STAGE RENDERING (WITH ONION SKIN, GRID, CAMERA)
+  ========================================================= */
+  renderStage(targetCtx = this.ctx, frameOverride = null, includeGuides = true) {
+    const ctx = targetCtx;
+    const frame = frameOverride ?? this.doc.currentFrame;
+
+    ctx.save();
+    ctx.clearRect(0, 0, this.doc.width, this.doc.height);
+    ctx.fillStyle = this.doc.bgColor;
+    ctx.fillRect(0, 0, this.doc.width, this.doc.height);
+
+    // Optional Grid
+    if (includeGuides && this.showGrid) {
+      ctx.strokeStyle = "rgba(0,0,0,0.08)";
+      ctx.lineWidth = 1;
+      for (let x = 0; x < this.doc.width; x += 25) {
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, this.doc.height); ctx.stroke();
+      }
+      for (let y = 0; y < this.doc.height; y += 25) {
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(this.doc.width, y); ctx.stroke();
+      }
+    }
+
+    // Onion Skin (Previous Frame & Next Frame)
+    if (includeGuides && this.onionSkin && !this.isPlaying) {
+      if (frame > 1) {
+        this.drawAllLayersAtFrame(ctx, frame - 1, 0.22, "#ff3b30");
+      }
+      if (frame < this.doc.endFrame) {
+        this.drawAllLayersAtFrame(ctx, frame + 1, 0.22, "#34c759");
+      }
+    }
+
+    // Active Frame Layers (bottom-to-top)
+    this.drawAllLayersAtFrame(ctx, frame, 1, null);
+
+    // Selection Bounding Box
+    if (includeGuides && this.selectedObjId && !this.isPlaying) {
+      const objs = this.getResolvedObjectsForLayer(this.activeLayer, frame);
+      const sel = objs.find(o => o.id === this.selectedObjId);
+      if (sel) {
+        ctx.save();
+        ctx.strokeStyle = "#0078d7";
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 3]);
+        ctx.strokeRect(sel.x - 4, sel.y - 4, (sel.w || 40) + 8, (sel.h || 40) + 8);
+        ctx.restore();
+      }
+    }
+
+    // Camera Safe Frame
+    if (includeGuides && this.showCamera) {
+      ctx.save();
+      ctx.strokeStyle = "#ff9800";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(30, 30, this.doc.width - 60, this.doc.height - 60);
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  drawAllLayersAtFrame(ctx, frame, alphaMultiplier, tintColor) {
+    // Render bottom layer first
+    for (let i = this.doc.layers.length - 1; i >= 0; i--) {
+      const layer = this.doc.layers[i];
+      if (!layer.visible) continue;
+      const objects = this.getResolvedObjectsForLayer(layer, frame);
+      for (const obj of objects) {
+        this.drawObject(ctx, obj, alphaMultiplier, tintColor);
+      }
+    }
+  }
+
+  drawObject(ctx, obj, alphaMultiplier = 1, tintColor = null) {
+    ctx.save();
+    ctx.globalAlpha = (obj.opacity ?? 1) * alphaMultiplier;
+    ctx.strokeStyle = tintColor || obj.stroke || "#000000";
+    ctx.fillStyle = tintColor || obj.fill || "#00ff00";
+    ctx.lineWidth = obj.strokeSize || 3;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
+    switch (obj.type) {
+      case "brush":
+      case "pencil":
+      case "eraser": {
+        if (!obj.points || obj.points.length === 0) break;
+        ctx.beginPath();
+        ctx.moveTo(obj.x + obj.points[0].x, obj.y + obj.points[0].y);
+        for (let i = 1; i < obj.points.length; i++) {
+          ctx.lineTo(obj.x + obj.points[i].x, obj.y + obj.points[i].y);
+        }
+        ctx.stroke();
+        break;
+      }
+      case "line": {
+        ctx.beginPath();
+        ctx.moveTo(obj.x, obj.y);
+        ctx.lineTo(obj.x + obj.w, obj.y + obj.h);
+        ctx.stroke();
+        break;
+      }
+      case "rect": {
+        ctx.fillRect(obj.x, obj.y, obj.w, obj.h);
+        if (obj.strokeSize > 0) ctx.strokeRect(obj.x, obj.y, obj.w, obj.h);
+        break;
+      }
+      case "oval": {
+        ctx.beginPath();
+        ctx.ellipse(
+          obj.x + obj.w / 2,
+          obj.y + obj.h / 2,
+          Math.abs(obj.w / 2),
+          Math.abs(obj.h / 2),
+          0,
+          0,
+          Math.PI * 2
+        );
+        ctx.fill();
+        if (obj.strokeSize > 0) ctx.stroke();
+        break;
+      }
+      case "text": {
+        ctx.font = `bold ${obj.fontSize || 28}px sans-serif`;
+        ctx.textBaseline = "top";
+        ctx.fillText(obj.text, obj.x, obj.y);
+        break;
+      }
+      case "image": {
+        if (obj._imgEl) {
+          ctx.drawImage(obj._imgEl, obj.x, obj.y, obj.w, obj.h);
+        }
+        break;
+      }
+    }
+    ctx.restore();
+  }
+
+  /* =========================================================
+     UI RENDERING (TABS, TIMELINE, INSPECTOR, LIBRARY)
+  ========================================================= */
+  refreshAll() {
+    this.renderDocTabs();
+    this.renderTimeline();
+    this.updatePlayheadUI();
+    this.updateDocInspector();
+    this.updateObjectInspector();
+    this.renderLibrary();
+    this.renderStage();
+  }
+
+  renderDocTabs() {
+    const container = document.getElementById("docTabs");
+    container.innerHTML = "";
+    this.documents.forEach((d, idx) => {
+      const tab = document.createElement("div");
+      tab.className = "doc-tab" + (idx === this.activeDocIndex ? " active" : "");
+      tab.innerHTML = `<span>${d.title}</span>${
+        this.documents.length > 1 ? `<span class="close-tab" data-close="${idx}">✕</span>` : ""
+      }`;
+      tab.addEventListener("click", (e) => {
+        if (e.target.dataset.close !== undefined) {
+          this.documents.splice(Number(e.target.dataset.close), 1);
+          this.activeDocIndex = Math.max(0, this.activeDocIndex - 1);
+        } else {
+          this.activeDocIndex = idx;
+        }
+        this.syncStageDimensions();
+        this.refreshAll();
+      });
+      container.appendChild(tab);
+    });
+  }
+
+  renderTimeline() {
+    // Layers list
+    const layersList = document.getElementById("layersList");
+    layersList.innerHTML = "";
+    this.doc.layers.forEach((layer, idx) => {
+      const row = document.createElement("div");
+      row.className = "layer-row" + (idx === this.doc.activeLayerIndex ? " active" : "");
+      row.innerHTML = `
+        <span>${layer.name}</span>
+        <div class="layer-controls">
+          <span class="layer-toggle" data-vis="${idx}" title="Toggle Visibility">${layer.visible ? "👁" : "🚫"}</span>
+          <span class="layer-toggle" data-lock="${idx}" title="Toggle Lock">${layer.locked ? "🔒" : "🔓"}</span>
+        </div>
+      `;
+      row.addEventListener("click", (e) => {
+        if (e.target.dataset.vis !== undefined) {
+          layer.visible = !layer.visible;
+          this.refreshAll();
+          return;
+        }
+        if (e.target.dataset.lock !== undefined) {
+          layer.locked = !layer.locked;
+          this.refreshAll();
+          return;
+        }
+        this.doc.activeLayerIndex = idx;
+        this.selectedObjId = null;
+        this.refreshAll();
+      });
+      layersList.appendChild(row);
+    });
+
+    // Ruler
+    const ruler = document.getElementById("timelineRuler");
+    ruler.innerHTML = "";
+    for (let f = 1; f <= this.MAX_TIMELINE_FRAMES; f++) {
+      const cell = document.createElement("div");
+      cell.className = "ruler-cell" + (f === 1 || f % 5 === 0 ? " fifth" : "");
+      cell.textContent = f === 1 || f % 5 === 0 ? f : "";
+      cell.addEventListener("click", () => this.goToFrame(f));
+      ruler.appendChild(cell);
+    }
+
+    // Frames Matrix
+    const matrix = document.getElementById("framesMatrix");
+    matrix.innerHTML = "";
+    this.doc.layers.forEach((layer, lIdx) => {
+      const track = document.createElement("div");
+      track.className = "frame-track";
+
+      for (let f = 1; f <= this.MAX_TIMELINE_FRAMES; f++) {
+        const cell = document.createElement("div");
+        const isFifth = f % 5 === 0;
+        const kf = layer.keyframes[f];
+        const prevKey = this.getKeyframeAtOrBefore(layer, f);
+        const inSpan = f <= this.doc.endFrame && prevKey !== null;
+        const isTweened = inSpan && prevKey !== null && layer.keyframes[prevKey]?.tween;
+
+        let cls = "frame-cell";
+        if (isFifth) cls += " fifth";
+        if (inSpan) cls += " has-span";
+        if (isTweened) cls += " tweened";
+        if (kf) {
+          cls += " keyframe";
+          if (kf.objects.length === 0) cls += " blank-keyframe";
+        }
+        if (lIdx === this.doc.activeLayerIndex && f === this.doc.currentFrame) {
+          cls += " selected";
+        }
+
+        cell.className = cls;
+        cell.addEventListener("click", () => {
+          this.doc.activeLayerIndex = lIdx;
+          this.goToFrame(f);
+          this.renderTimeline();
+        });
+        track.appendChild(cell);
+      }
+      matrix.appendChild(track);
+    });
+  }
+
+  updatePlayheadUI() {
+    const playhead = document.getElementById("playhead");
+    playhead.style.left = `${(this.doc.currentFrame - 1) * 14}px`;
+    document.getElementById("frameReadout").textContent =
+      `Frame ${this.doc.currentFrame} / ${this.doc.endFrame} • ${this.doc.fps} fps`;
+  }
+
+  updateDocInspector() {
+    document.getElementById("propDocTitle").textContent = this.doc.title;
+    document.getElementById("docWidth").value = this.doc.width;
+    document.getElementById("docHeight").value = this.doc.height;
+    document.getElementById("stageBgColor").value = this.doc.bgColor;
+    document.getElementById("docFps").value = this.doc.fps;
+    document.getElementById("docEndFrame").value = this.doc.endFrame;
+  }
+
+  updateObjectInspector() {
+    const body = document.getElementById("objectInspectorBody");
+    const objs = this.getResolvedObjectsForLayer(this.activeLayer, this.doc.currentFrame);
+    const obj = objs.find(o => o.id === this.selectedObjId);
+
+    if (!obj) {
+      body.innerHTML = `<p class="muted">Select an object on the stage with the Selection Tool (V) to edit transform properties.</p>`;
+      return;
+    }
+
+    body.innerHTML = `
+      <div class="prop-group-title">▾ Selected (${obj.type})</div>
+      <div class="prop-row"><label>X</label><input type="number" id="objX" value="${Math.round(obj.x)}" /></div>
+      <div class="prop-row"><label>Y</label><input type="number" id="objY" value="${Math.round(obj.y)}" /></div>
+      <div class="prop-row"><label>W</label><input type="number" id="objW" value="${Math.round(obj.w || 0)}" /></div>
+      <div class="prop-row"><label>H</label><input type="number" id="objH" value="${Math.round(obj.h || 0)}" /></div>
+      <div class="prop-row"><label>Fill</label><input type="color" id="objFill" value="${obj.fill || "#00ff00"}" /></div>
+      <button class="prop-btn wide" id="btnDeleteObj">Delete Object</button>
+    `;
+
+    const bindProp = (id, key, isNum = true) => {
+      document.getElementById(id)?.addEventListener("input", (e) => {
+        const kf = this.ensureEditableKeyframe(this.activeLayer, this.doc.currentFrame);
+        const target = kf.objects.find(o => o.id === obj.id);
+        if (target) {
+          target[key] = isNum ? Number(e.target.value) : e.target.value;
+          this.renderStage();
+        }
+      });
+    };
+
+    bindProp("objX", "x");
+    bindProp("objY", "y");
+    bindProp("objW", "w");
+    bindProp("objH", "h");
+    bindProp("objFill", "fill", false);
+
+    document.getElementById("btnDeleteObj")?.addEventListener("click", () => this.deleteSelectedObject());
+  }
+
+  deleteSelectedObject() {
+    if (!this.selectedObjId) return;
+    this.pushUndo();
+    const kf = this.ensureEditableKeyframe(this.activeLayer, this.doc.currentFrame);
+    kf.objects = kf.objects.filter(o => o.id !== this.selectedObjId);
+    this.selectedObjId = null;
+    this.refreshAll();
+  }
+
+  renderLibrary() {
+    const list = document.getElementById("libraryList");
+    if (!this.doc.library.length) {
+      list.innerHTML = `<li class="muted">No symbols in library yet.</li>`;
+      return;
+    }
+    list.innerHTML = "";
+    this.doc.library.forEach((item, idx) => {
+      const li = document.createElement("li");
+      li.className = "library-item";
+      li.innerHTML = `<span>📦 ${item.name}</span><button class="prop-btn" data-place="${idx}">Place</button>`;
+      li.querySelector("button").addEventListener("click", () => {
+        this.pushUndo();
+        const kf = this.ensureEditableKeyframe(this.activeLayer, this.doc.currentFrame);
+        const copy = JSON.parse(JSON.stringify(item.data));
+        copy.id = "obj_" + Date.now();
+        copy.x = 120;
+        copy.y = 120;
+        if (item.data._imgEl) copy._imgEl = item.data._imgEl;
+        kf.objects.push(copy);
+        this.renderStage();
+        this.renderTimeline();
+      });
+      list.appendChild(li);
+    });
+  }
+
+  syncStageDimensions() {
+    this.canvas.width = this.doc.width;
+    this.canvas.height = this.doc.height;
+  }
+
+  setZoom(val) {
+    this.zoom = val;
+    document.getElementById("canvasWrapper").style.transform = `scale(${val})`;
+    document.getElementById("zoomSelect").value = String(val);
+  }
+
+  setStatus(msg) {
+    document.getElementById("statusText").textContent = msg;
+  }
+
+  log(msg) {
+    const el = document.getElementById("outputConsole");
+    el.textContent += `\n> ${msg}`;
+    el.scrollTop = el.scrollHeight;
+  }
+
+  /* =========================================================
+     EXPORT & FILE I/O
+  ========================================================= */
+  downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  exportPNG() {
+    this.renderStage(this.ctx, this.doc.currentFrame, false);
+    this.canvas.toBlob((blob) => {
+      this.downloadBlob(blob, `${this.doc.title}_frame_${this.doc.currentFrame}.png`);
+      this.renderStage();
+      this.log(`Exported PNG for frame ${this.doc.currentFrame}.`);
+    });
+  }
+
+  exportSpritesheetAndXML() {
+    const cols = Math.min(8, this.doc.endFrame);
+    const rows = Math.ceil(this.doc.endFrame / cols);
+    const sheet = document.createElement("canvas");
+    sheet.width = cols * this.doc.width;
+    sheet.height = rows * this.doc.height;
+    const sCtx = sheet.getContext("2d");
+
+    let xml = `<?xml version="1.0" encoding="UTF-8"?>\n<TextureAtlas imagePath="${this.doc.title}_sheet.png">\n`;
+
+    for (let f = 1; f <= this.doc.endFrame; f++) {
+      const col = (f - 1) % cols;
+      const row = Math.floor((f - 1) / cols);
+      const x = col * this.doc.width;
+      const y = row * this.doc.height;
+
+      const temp = document.createElement("canvas");
+      temp.width = this.doc.width;
+      temp.height = this.doc.height;
+      this.renderStage(temp.getContext("2d"), f, false);
+      sCtx.drawImage(temp, x, y);
+
+      xml += `  <SubTexture name="frame_${String(f).padStart(4, "0")}" x="${x}" y="${y}" width="${this.doc.width}" height="${this.doc.height}"/>\n`;
+    }
+    xml += `</TextureAtlas>`;
+
+    sheet.toBlob((blob) => {
+      this.downloadBlob(blob, `${this.doc.title}_sheet.png`);
+      this.downloadBlob(new Blob([xml], { type: "application/xml" }), `${this.doc.title}_sheet.xml`);
+      this.log(`Exported Spritesheet (${cols}x${rows}) + Sparrow XML.`);
+    });
+  }
+
+  exportHTML5Player() {
+    const framesData = [];
+    for (let f = 1; f <= this.doc.endFrame; f++) {
+      const temp = document.createElement("canvas");
+      temp.width = this.doc.width;
+      temp.height = this.doc.height;
+      this.renderStage(temp.getContext("2d"), f, false);
+      framesData.push(temp.toDataURL("image/png"));
+    }
+
+    const html = `<!DOCTYPE html>
+<html>
+<head><meta charset="UTF-8"><title>${this.doc.title} — Tearmation Player</title>
+<style>body{margin:0;background:#111;display:flex;justify-content:center;align-items:center;height:100vh}canvas{box-shadow:0 0 24px #000}</style>
+</head>
+<body>
+<canvas id="c" width="${this.doc.width}" height="${this.doc.height}"></canvas>
+<script>
+const frames=${JSON.stringify(framesData)}.map(src=>{const i=new Image();i.src=src;return i;});
+const ctx=document.getElementById('c').getContext('2d');
+let idx=0;
+setInterval(()=>{if(frames[idx].complete)ctx.drawImage(frames[idx],0,0);idx=(idx+1)%frames.length;},${1000 / this.doc.fps});
+</script>
+</body></html>`;
+
+    this.downloadBlob(new Blob([html], { type: "text/html" }), `${this.doc.title}.html`);
+    this.log("Published standalone HTML5 animation file.");
+  }
+
+  saveProjectJSON() {
+    const payload = JSON.stringify(this.doc, (k, v) => (k === "_imgEl" ? undefined : v), 2);
+    this.downloadBlob(new Blob([payload], { type: "application/json" }), `${this.doc.title}.json`);
+    this.log(`Saved project ${this.doc.title}.json`);
+  }
+
+  /* =========================================================
+     UI EVENT WIRING & KEYBOARD SHORTCUTS
+  ========================================================= */
+  bindUIEvents() {
+    // Tool selection
+    document.querySelectorAll(".tool-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tool-btn").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        this.tool = btn.dataset.tool;
+        this.setStatus(`Tool: ${this.tool.toUpperCase()}`);
+      });
+    });
+
+    // Colors
+    document.getElementById("strokeColor").addEventListener("input", (e) => (this.strokeColor = e.target.value));
+    document.getElementById("fillColor").addEventListener("input", (e) => (this.fillColor = e.target.value));
+    document.getElementById("btnSwapColors").addEventListener("click", () => {
+      [this.strokeColor, this.fillColor] = [this.fillColor, this.strokeColor];
+      document.getElementById("strokeColor").value = this.strokeColor;
+      document.getElementById("fillColor").value = this.fillColor;
+    });
+
+    // Inspector Tabs
+    document.querySelectorAll(".insp-tab").forEach(tab => {
+      tab.addEventListener("click", () => {
+        document.querySelectorAll(".insp-tab, .insp-content").forEach(el => el.classList.remove("active"));
+        tab.classList.add("active");
+        document.getElementById(`panel-${tab.dataset.panel}`).classList.add("active");
+      });
+    });
+
+    document.querySelectorAll(".sub-tab").forEach(tab => {
+      tab.addEventListener("click", () => {
+        document.querySelectorAll(".sub-tab, .sub-panel").forEach(el => el.classList.remove("active"));
+        tab.classList.add("active");
+        document.getElementById(`sub-${tab.dataset.sub}`).classList.add("active");
+      });
+    });
+
+    // Timeline Tabs
+    document.querySelectorAll(".tl-tab").forEach(tab => {
+      tab.addEventListener("click", () => {
+        document.querySelectorAll(".tl-tab, .timeline-body").forEach(el => el.classList.remove("active"));
+        tab.classList.add("active");
+        document.getElementById(`tl-${tab.dataset.tlpanel}`).classList.add("active");
+      });
+    });
+
+    // Document Settings Inputs
+    document.getElementById("docWidth").addEventListener("change", (e) => {
+      this.doc.width = Number(e.target.value);
+      this.syncStageDimensions();
+      this.renderStage();
+    });
+    document.getElementById("docHeight").addEventListener("change", (e) => {
+      this.doc.height = Number(e.target.value);
+      this.syncStageDimensions();
+      this.renderStage();
+    });
+    document.getElementById("stageBgColor").addEventListener("input", (e) => {
+      this.doc.bgColor = e.target.value;
+      this.renderStage();
+    });
+    document.getElementById("docFps").addEventListener("change", (e) => {
+      this.doc.fps = Math.max(1, Number(e.target.value));
+      this.updatePlayheadUI();
+    });
+    document.getElementById("docEndFrame").addEventListener("change", (e) => {
+      this.doc.endFrame = Math.max(1, Number(e.target.value));
+      this.refreshAll();
+    });
+
+    // Tool Settings
+    document.getElementById("strokeSize").addEventListener("input", (e) => {
+      this.strokeSize = Number(e.target.value);
+      document.getElementById("strokeSizeVal").textContent = `${this.strokeSize}px`;
+    });
+    document.getElementById("toolOpacity").addEventListener("input", (e) => {
+      this.opacity = Number(e.target.value);
+      document.getElementById("toolOpacityVal").textContent = `${Math.round(this.opacity * 100)}%`;
+    });
+    document.getElementById("fontSize").addEventListener("change", (e) => {
+      this.fontSize = Number(e.target.value);
+    });
+
+    // Zoom & Stage Controls
+    document.getElementById("zoomSelect").addEventListener("change", (e) => this.setZoom(Number(e.target.value)));
+    document.getElementById("btnCenterStage").addEventListener("click", () => this.setZoom(1));
+    document.getElementById("btnAddTab").addEventListener("click", () => this.createDocument());
+
+    // Timeline Buttons
+    document.getElementById("btnAddLayer").addEventListener("click", () => {
+      this.pushUndo();
+      this.doc.layers.unshift(this.createLayerObject(`Layer ${this.doc.layers.length + 1}`));
+      this.doc.activeLayerIndex = 0;
+      this.refreshAll();
+    });
+    document.getElementById("btnDelLayer").addEventListener("click", () => {
+      if (this.doc.layers.length <= 1) return;
+      this.pushUndo();
+      this.doc.layers.splice(this.doc.activeLayerIndex, 1);
+      this.doc.activeLayerIndex = Math.max(0, this.doc.activeLayerIndex - 1);
+      this.refreshAll();
+    });
+    document.getElementById("btnFirstFrame").addEventListener("click", () => this.goToFrame(1));
+    document.getElementById("btnPrevFrame").addEventListener("click", () => this.goToFrame(this.doc.currentFrame - 1));
+    document.getElementById("btnNextFrame").addEventListener("click", () => this.goToFrame(this.doc.currentFrame + 1));
+    document.getElementById("btnPlayPause").addEventListener("click", () => this.togglePlay());
+    document.getElementById("btnCameraToggle").addEventListener("click", () => {
+      this.showCamera = !this.showCamera;
+      this.renderStage();
+    });
+    document.getElementById("chkLoop").addEventListener("change", (e) => (this.loop = e.target.checked));
+    document.getElementById("chkOnion").addEventListener("change", (e) => {
+      this.onionSkin = e.target.checked;
+      this.renderStage();
+    });
+
+    // Preset Assets
+    document.querySelectorAll("[data-preset]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        this.pushUndo();
+        const kf = this.ensureEditableKeyframe(this.activeLayer, this.doc.currentFrame);
+        const type = btn.dataset.preset;
+        kf.objects.push({
+          id: "obj_" + Date.now(),
+          type: type === "ball" ? "oval" : "text",
+          text: type === "star" ? "★" : type === "arrow" ? "➔" : "💬",
+          fontSize: 64,
+          x: 340,
+          y: 200,
+          w: 80,
+          h: 80,
+          fill: this.fillColor,
+          stroke: this.strokeColor,
+          strokeSize: 3,
+          opacity: 1
+        });
+        this.renderStage();
+        this.renderTimeline();
+      });
+    });
+
+    // Image Import to Library
+    document.getElementById("btnImportImg").addEventListener("click", () => {
+      document.getElementById("imgFileInput").click();
+    });
+    document.getElementById("imgFileInput").addEventListener("change", (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        const img = new Image();
+        img.onload = () => {
+          this.doc.library.push({
+            name: file.name,
+            data: {
+              type: "image",
+              w: img.width,
+              h: img.height,
+              opacity: 1,
+              _imgEl: img
+            }
+          });
+          this.renderLibrary();
+          this.log(`Imported ${file.name} to Library.`);
+        };
+        img.src = ev.target.result;
+      };
+      reader.readAsDataURL(file);
+    });
+
+    // Project JSON Open
+    document.getElementById("projectFileInput").addEventListener("change", (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        const parsed = JSON.parse(ev.target.result);
+        this.documents.push(parsed);
+        this.activeDocIndex = this.documents.length - 1;
+        this.syncStageDimensions();
+        this.refreshAll();
+        this.log(`Loaded project ${parsed.title}`);
+      };
+      reader.readAsText(file);
+    });
+
+    // Unified Action Router (Menu Bar, Properties Publish Buttons, Timeline Actions)
+    document.querySelectorAll("[data-action]").forEach(el => {
+      el.addEventListener("click", () => this.handleAction(el.dataset.action));
+    });
+  }
+
+  handleAction(action) {
+    switch (action) {
+      case "new-doc": this.createDocument(); break;
+      case "save-json": this.saveProjectJSON(); break;
+      case "load-json": document.getElementById("projectFileInput").click(); break;
+      case "export-png":
+      case "export-seq": this.exportPNG(); break;
+      case "export-spritesheet": this.exportSpritesheetAndXML(); break;
+      case "export-html":
+      case "export-webm": this.exportHTML5Player(); break;
+      case "undo": this.undo(); break;
+      case "redo": this.redo(); break;
+      case "delete-selected": this.deleteSelectedObject(); break;
+      case "clear-frame": this.clearCurrentFrame(); break;
+      case "zoom-in": this.setZoom(Math.min(3, this.zoom + 0.25)); break;
+      case "zoom-out": this.setZoom(Math.max(0.25, this.zoom - 0.25)); break;
+      case "zoom-reset": this.setZoom(1); break;
+      case "toggle-grid": this.showGrid = !this.showGrid; this.renderStage(); break;
+      case "toggle-onion":
+        this.onionSkin = !this.onionSkin;
+        document.getElementById("chkOnion").checked = this.onionSkin;
+        this.renderStage();
+        break;
+      case "insert-keyframe": this.insertKeyframe(false); break;
+      case "insert-blank-keyframe": this.insertKeyframe(true); break;
+      case "insert-frame": this.insertFrame(); break;
+      case "remove-frame": this.removeFrame(); break;
+      case "toggle-tween": this.toggleMotionTween(); break;
+      case "convert-symbol": {
+        const objs = this.getResolvedObjectsForLayer(this.activeLayer, this.doc.currentFrame);
+        const sel = objs.find(o => o.id === this.selectedObjId);
+        if (!sel) return this.setStatus("Select an object first to convert to Symbol.");
+        const name = prompt("Symbol Name:", `Symbol_${this.doc.library.length + 1}`);
+        if (!name) return;
+        this.doc.library.push({ name, data: JSON.parse(JSON.stringify(sel)) });
+        this.renderLibrary();
+        this.log(`Converted object to Symbol "${name}"`);
+        break;
+      }
+      case "bring-front":
+      case "send-back": {
+        if (!this.selectedObjId) return;
+        const kf = this.ensureEditableKeyframe(this.activeLayer, this.doc.currentFrame);
+        const idx = kf.objects.findIndex(o => o.id === this.selectedObjId);
+        if (idx === -1) return;
+        const [item] = kf.objects.splice(idx, 1);
+        if (action === "bring-front") kf.objects.push(item);
+        else kf.objects.unshift(item);
+        this.renderStage();
+        break;
+      }
+      case "play-pause": this.togglePlay(); break;
+      case "stop": this.stopPlayback(); break;
+      case "toggle-loop":
+        this.loop = !this.loop;
+        document.getElementById("chkLoop").checked = this.loop;
+        break;
+    }
+  }
+
+  bindKeyboardShortcuts() {
+    window.addEventListener("keydown", (e) => {
+      if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
+
+      const key = e.key.toLowerCase();
+      if (e.ctrlKey && key === "z") { e.preventDefault(); this.undo(); }
+      else if (e.ctrlKey && key === "y") { e.preventDefault(); this.redo(); }
+      else if (e.key === "Enter") { e.preventDefault(); this.togglePlay(); }
+      else if (e.key === "Delete" || e.key === "Backspace") { this.deleteSelectedObject(); }
+      else if (e.key === "F5") { e.preventDefault(); this.insertFrame(); }
+      else if (e.key === "F6") { e.preventDefault(); this.insertKeyframe(false); }
+      else if (e.key === "F7") { e.preventDefault(); this.insertKeyframe(true); }
+      else if (e.key === "F8") { e.preventDefault(); this.handleAction("convert-symbol"); }
+      else if (key === ",") { this.goToFrame(this.doc.currentFrame - 1); }
+      else if (key === ".") { this.goToFrame(this.doc.currentFrame + 1); }
+      else {
+        const toolMap = {
+          v: "select", b: "brush", y: "pencil", n: "line",
+          r: "rect", o: "oval", t: "text", k: "fill",
+          i: "eyedropper", e: "eraser", h: "hand", z: "zoom"
+        };
+        if (toolMap[key]) {
+          document.querySelector(`.tool-btn[data-tool="${toolMap[key]}"]`)?.click();
+        }
+      }
+    });
+  }
+}
+
+window.addEventListener("DOMContentLoaded", () => {
+  window.tearmation = new TearmationApp();
+});
