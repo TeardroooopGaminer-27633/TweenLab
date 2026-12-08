@@ -1,7 +1,5 @@
 /**
  * TweenLab v0.1.0 — Web Animation Studio Engine
- * Restores full studio UI, tools, layers, timeline tweens, onion skinning,
- * .tl/.json project loading, and single-trigger exports.
  */
 
 class TweenLabApp {
@@ -29,7 +27,9 @@ class TweenLabApp {
     this.playTimer = null;
 
     this.isDrawing = false;
-    this.dragMode = null;
+    this.dragMode = null; // "draw" | "resize" | "rotate"
+    this.resizeHandle = null;
+    this.transformStart = null;
     this.startPt = { x: 0, y: 0 };
     this.currentStroke = null;
     this.selectedObjId = null;
@@ -49,7 +49,7 @@ class TweenLabApp {
     this.bindKeyboardShortcuts();
     this.refreshAll();
     this.log(
-      `TweenLab Engine v${this.version} initialized. Shortcuts: V (Select), B (Brush), R (Rect), O (Oval), Ctrl+K (Keyframe), Ctrl+T+W (Tween), Ctrl+Shift+S (Symbol), Ctrl+W+H (About), Enter (Play).`
+      `TweenLab Engine v${this.version} initialized. Shortcuts: V (Select/Transform), B (Brush), R (Rect), O (Oval), Ctrl+K (Keyframe), Ctrl+T+W (Tween), Ctrl+Shift+S (Symbol), Ctrl+W+H (About), Enter (Play).`
     );
   }
 
@@ -205,6 +205,9 @@ class TweenLabApp {
         lerped.w = obj.w + (target.w - obj.w) * t;
         lerped.h = obj.h + (target.h - obj.h) * t;
       }
+      if (typeof obj.rotation === "number" && typeof target.rotation === "number") {
+        lerped.rotation = obj.rotation + (target.rotation - obj.rotation) * t;
+      }
       if (typeof obj.opacity === "number" && typeof target.opacity === "number") {
         lerped.opacity = obj.opacity + (target.opacity - obj.opacity) * t;
       }
@@ -319,7 +322,124 @@ class TweenLabApp {
   }
 
   /* =========================================================
-     CANVAS DRAWING & OBJECT MANIPULATION
+     FREE TRANSFORM MATH & HANDLES (RESIZE + ROTATE ONLY)
+  ========================================================= */
+  getObjectBounds(obj) {
+    const rawW = obj.w ?? 40;
+    const rawH = obj.h ?? 40;
+    const x = rawW < 0 ? obj.x + rawW : obj.x;
+    const y = rawH < 0 ? obj.y + rawH : obj.y;
+    const w = Math.abs(rawW) || 40;
+    const h = Math.abs(rawH) || 40;
+    return {
+      x,
+      y,
+      w,
+      h,
+      cx: x + w / 2,
+      cy: y + h / 2,
+      rotation: obj.rotation || 0
+    };
+  }
+
+  getTransformHandles(obj) {
+    const b = this.getObjectBounds(obj);
+    const rad = (b.rotation * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+
+    const toWorld = (lx, ly) => {
+      const dx = lx - b.cx;
+      const dy = ly - b.cy;
+      return {
+        x: b.cx + dx * cos - dy * sin,
+        y: b.cy + dx * sin + dy * cos
+      };
+    };
+
+    const left = b.x;
+    const right = b.x + b.w;
+    const top = b.y;
+    const bottom = b.y + b.h;
+    const midX = (left + right) / 2;
+    const midY = (top + bottom) / 2;
+    const rotAnchor = toWorld(midX, top - 24);
+
+    return [
+      { id: "nw", ...toWorld(left, top) },
+      { id: "n", ...toWorld(midX, top) },
+      { id: "ne", ...toWorld(right, top) },
+      { id: "e", ...toWorld(right, midY) },
+      { id: "se", ...toWorld(right, bottom) },
+      { id: "s", ...toWorld(midX, bottom) },
+      { id: "sw", ...toWorld(left, bottom) },
+      { id: "w", ...toWorld(left, midY) },
+      { id: "rot", x: rotAnchor.x, y: rotAnchor.y, isRotate: true }
+    ];
+  }
+
+  hitTestHandle(obj, px, py) {
+    const handles = this.getTransformHandles(obj);
+    for (const h of handles) {
+      if (Math.hypot(px - h.x, py - h.y) <= 7) {
+        return h.id;
+      }
+    }
+    return null;
+  }
+
+  applyFreeTransform(obj, startState, handle, pt) {
+    const rad = ((startState.rotation || 0) * Math.PI) / 180;
+    const cos = Math.cos(-rad);
+    const sin = Math.sin(-rad);
+
+    const toLocal = (wx, wy) => {
+      const dx = wx - startState.cx;
+      const dy = wy - startState.cy;
+      return {
+        x: startState.cx + dx * cos - dy * sin,
+        y: startState.cy + dx * sin + dy * cos
+      };
+    };
+
+    if (handle === "rot") {
+      const angle = (Math.atan2(pt.y - startState.cy, pt.x - startState.cx) * 180) / Math.PI + 90;
+      obj.rotation = Math.round(angle);
+      return;
+    }
+
+    const localPt = toLocal(pt.x, pt.y);
+    let left = startState.x;
+    let right = startState.x + startState.w;
+    let top = startState.y;
+    let bottom = startState.y + startState.h;
+
+    if (handle.includes("w")) left = Math.min(localPt.x, right - 8);
+    if (handle.includes("e")) right = Math.max(localPt.x, left + 8);
+    if (handle.includes("n")) top = Math.min(localPt.y, bottom - 8);
+    if (handle.includes("s")) bottom = Math.max(localPt.y, top + 8);
+
+    const newW = Math.max(8, right - left);
+    const newH = Math.max(8, bottom - top);
+
+    const scaleX = startState.w > 0 ? newW / startState.w : 1;
+    const scaleY = startState.h > 0 ? newH / startState.h : 1;
+
+    if (Array.isArray(obj.points) && obj.points.length > 0 && Array.isArray(startState.points)) {
+      obj.points = startState.points.map(p => ({
+        x: p.x * scaleX,
+        y: p.y * scaleY
+      }));
+    }
+
+    obj.x = left;
+    obj.y = top;
+    obj.w = newW;
+    obj.h = newH;
+  }
+
+  /* =========================================================
+     CANVAS DRAWING & OBJECT INTERACTION
   ========================================================= */
   getCanvasCoords(e) {
     const rect = this.canvas.getBoundingClientRect();
@@ -345,18 +465,39 @@ class TweenLabApp {
         return;
       }
 
+      // Immediate Free Transform mode on Select tool (resize/rotate handles only, no position move)
       if (this.tool === "select") {
         const objs = this.getResolvedObjectsForLayer(this.activeLayer, this.doc.currentFrame);
+
+        if (this.selectedObjId) {
+          const currentSel = objs.find(o => o.id === this.selectedObjId);
+          if (currentSel) {
+            const handle = this.hitTestHandle(currentSel, pt.x, pt.y);
+            if (handle) {
+              this.pushUndo();
+              const kf = this.ensureEditableKeyframe(this.activeLayer, this.doc.currentFrame);
+              const target = kf.objects.find(o => o.id === currentSel.id);
+              const bounds = this.getObjectBounds(target);
+              this.transformStart = {
+                ...bounds,
+                points: target.points ? target.points.map(p => ({ ...p })) : null
+              };
+              this.resizeHandle = handle;
+              this.dragMode = handle === "rot" ? "rotate" : "resize";
+              this.isDrawing = true;
+              return;
+            }
+          }
+        }
+
         const hit = [...objs].reverse().find(o => this.hitTest(o, pt.x, pt.y));
         this.selectedObjId = hit ? hit.id : null;
+        this.dragMode = null;
+        this.resizeHandle = null;
+        this.transformStart = null;
+        this.isDrawing = false;
         this.updateObjectInspector();
         this.renderStage();
-        if (hit) {
-          this.pushUndo();
-          this.ensureEditableKeyframe(this.activeLayer, this.doc.currentFrame);
-          this.dragMode = "move";
-          this.isDrawing = true;
-        }
         return;
       }
 
@@ -400,10 +541,11 @@ class TweenLabApp {
           text,
           x: pt.x,
           y: pt.y,
-          w: text.length * (this.fontSize * 0.55),
-          h: this.fontSize,
+          w: Math.max(24, text.length * (this.fontSize * 0.55)),
+          h: Math.max(20, this.fontSize),
           fill: this.fillColor,
           fontSize: this.fontSize,
+          rotation: 0,
           opacity: this.opacity
         });
         this.renderStage();
@@ -426,6 +568,7 @@ class TweenLabApp {
         stroke: this.tool === "eraser" ? this.doc.bgColor : this.strokeColor,
         fill: this.fillColor,
         strokeSize: this.tool === "eraser" ? this.strokeSize * 3 : this.strokeSize,
+        rotation: 0,
         opacity: this.opacity,
         points: [{ x: 0, y: 0 }]
       };
@@ -439,13 +582,11 @@ class TweenLabApp {
       if (!this.isDrawing) return;
       const pt = this.getCanvasCoords(e);
 
-      if (this.dragMode === "move" && this.selectedObjId) {
+      if ((this.dragMode === "resize" || this.dragMode === "rotate") && this.selectedObjId && this.transformStart) {
         const kf = this.activeLayer.keyframes[this.doc.currentFrame];
         const obj = kf?.objects.find(o => o.id === this.selectedObjId);
         if (obj) {
-          obj.x += pt.x - this.startPt.x;
-          obj.y += pt.y - this.startPt.y;
-          this.startPt = pt;
+          this.applyFreeTransform(obj, this.transformStart, this.resizeHandle, pt);
           this.updateObjectInspector();
           this.renderStage();
         }
@@ -479,6 +620,8 @@ class TweenLabApp {
       }
       this.isDrawing = false;
       this.dragMode = null;
+      this.resizeHandle = null;
+      this.transformStart = null;
       this.currentStroke = null;
       this.renderTimeline();
       this.renderStage();
@@ -486,15 +629,12 @@ class TweenLabApp {
   }
 
   hitTest(obj, px, py) {
-    const x1 = Math.min(obj.x, obj.x + (obj.w || 40));
-    const y1 = Math.min(obj.y, obj.y + (obj.h || 40));
-    const x2 = Math.max(obj.x, obj.x + (obj.w || 40));
-    const y2 = Math.max(obj.y, obj.y + (obj.h || 40));
-    return px >= x1 - 6 && px <= x2 + 6 && py >= y1 - 6 && py <= y2 + 6;
+    const b = this.getObjectBounds(obj);
+    return px >= b.x - 6 && px <= b.x + b.w + 6 && py >= b.y - 6 && py <= b.y + b.h + 6;
   }
 
   /* =========================================================
-     STAGE RENDERING (WITH ONION SKIN, GRID, CAMERA)
+     STAGE RENDERING (WITH FREE TRANSFORM HANDLES & GUIDES)
   ========================================================= */
   renderStage(targetCtx = this.ctx, frameOverride = null, includeGuides = true) {
     const ctx = targetCtx;
@@ -531,12 +671,47 @@ class TweenLabApp {
       const objs = this.getResolvedObjectsForLayer(this.activeLayer, frame);
       const sel = objs.find(o => o.id === this.selectedObjId);
       if (sel) {
+        const b = this.getObjectBounds(sel);
+        const handles = this.getTransformHandles(sel);
+        const topMid = handles.find(h => h.id === "n");
+        const rotHandle = handles.find(h => h.id === "rot");
+
         ctx.save();
+        ctx.translate(b.cx, b.cy);
+        ctx.rotate((b.rotation * Math.PI) / 180);
         ctx.strokeStyle = "#0078d7";
         ctx.lineWidth = 1.5;
         ctx.setLineDash([4, 3]);
-        ctx.strokeRect(sel.x - 4, sel.y - 4, (sel.w || 40) + 8, (sel.h || 40) + 8);
+        ctx.strokeRect(-b.w / 2, -b.h / 2, b.w, b.h);
         ctx.restore();
+
+        if (topMid && rotHandle) {
+          ctx.save();
+          ctx.strokeStyle = "#0078d7";
+          ctx.lineWidth = 1.25;
+          ctx.beginPath();
+          ctx.moveTo(topMid.x, topMid.y);
+          ctx.lineTo(rotHandle.x, rotHandle.y);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        for (const h of handles) {
+          ctx.save();
+          ctx.fillStyle = h.isRotate ? "#00ff00" : "#ffffff";
+          ctx.strokeStyle = "#0078d7";
+          ctx.lineWidth = 1.5;
+          if (h.isRotate) {
+            ctx.beginPath();
+            ctx.arc(h.x, h.y, 4.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+          } else {
+            ctx.fillRect(h.x - 4, h.y - 4, 8, 8);
+            ctx.strokeRect(h.x - 4, h.y - 4, 8, 8);
+          }
+          ctx.restore();
+        }
       }
     }
 
@@ -565,6 +740,14 @@ class TweenLabApp {
   drawObject(ctx, obj, alphaMultiplier = 1, tintColor = null) {
     ctx.save();
     ctx.globalAlpha = (obj.opacity ?? 1) * alphaMultiplier;
+
+    const b = this.getObjectBounds(obj);
+    if (obj.rotation) {
+      ctx.translate(b.cx, b.cy);
+      ctx.rotate((obj.rotation * Math.PI) / 180);
+      ctx.translate(-b.cx, -b.cy);
+    }
+
     ctx.strokeStyle = tintColor || obj.stroke || "#000000";
     ctx.fillStyle = tintColor || obj.fill || "#00ff00";
     ctx.lineWidth = obj.strokeSize || 3;
@@ -587,22 +770,24 @@ class TweenLabApp {
       case "line": {
         ctx.beginPath();
         ctx.moveTo(obj.x, obj.y);
-        ctx.lineTo(obj.x + obj.w, obj.y + obj.h);
+        ctx.lineTo(obj.x + (obj.w || 0), obj.y + (obj.h || 0));
         ctx.stroke();
         break;
       }
       case "rect": {
-        ctx.fillRect(obj.x, obj.y, obj.w, obj.h);
-        if (obj.strokeSize > 0) ctx.strokeRect(obj.x, obj.y, obj.w, obj.h);
+        ctx.fillRect(obj.x, obj.y, obj.w || 0, obj.h || 0);
+        if (obj.strokeSize > 0) ctx.strokeRect(obj.x, obj.y, obj.w || 0, obj.h || 0);
         break;
       }
       case "oval": {
+        const w = obj.w || 0;
+        const h = obj.h || 0;
         ctx.beginPath();
         ctx.ellipse(
-          obj.x + obj.w / 2,
-          obj.y + obj.h / 2,
-          Math.abs(obj.w / 2),
-          Math.abs(obj.h / 2),
+          obj.x + w / 2,
+          obj.y + h / 2,
+          Math.abs(w / 2),
+          Math.abs(h / 2),
           0,
           0,
           Math.PI * 2
@@ -619,7 +804,7 @@ class TweenLabApp {
       }
       case "image": {
         if (obj._imgEl) {
-          ctx.drawImage(obj._imgEl, obj.x, obj.y, obj.w, obj.h);
+          ctx.drawImage(obj._imgEl, obj.x, obj.y, obj.w || obj._imgEl.width, obj.h || obj._imgEl.height);
         }
         break;
       }
@@ -779,16 +964,15 @@ class TweenLabApp {
     const obj = objs.find(o => o.id === this.selectedObjId);
 
     if (!obj) {
-      body.innerHTML = `<p class="muted">Select an object on the stage with the Selection Tool (V) to edit transform properties.</p>`;
+      body.innerHTML = `<p class="muted">Select an object on the stage with the Free Transform tool (V) to resize or rotate.</p>`;
       return;
     }
 
     body.innerHTML = `
-      <div class="prop-group-title">▾ Selected (${obj.type})</div>
-      <div class="prop-row"><label>X</label><input type="number" id="objX" value="${Math.round(obj.x)}" /></div>
-      <div class="prop-row"><label>Y</label><input type="number" id="objY" value="${Math.round(obj.y)}" /></div>
+      <div class="prop-group-title">▾ Free Transform (${obj.type})</div>
       <div class="prop-row"><label>W</label><input type="number" id="objW" value="${Math.round(obj.w || 0)}" /></div>
       <div class="prop-row"><label>H</label><input type="number" id="objH" value="${Math.round(obj.h || 0)}" /></div>
+      <div class="prop-row"><label>Rot</label><input type="number" id="objRot" value="${Math.round(obj.rotation || 0)}" /></div>
       <div class="prop-row"><label>Fill</label><input type="color" id="objFill" value="${obj.fill || "#00ff00"}" /></div>
       <button class="prop-btn wide" id="btnDeleteObj">Delete Object</button>
     `;
@@ -804,10 +988,9 @@ class TweenLabApp {
       });
     };
 
-    bindProp("objX", "x");
-    bindProp("objY", "y");
     bindProp("objW", "w");
     bindProp("objH", "h");
+    bindProp("objRot", "rotation");
     bindProp("objFill", "fill", false);
 
     document.getElementById("btnDeleteObj")?.addEventListener("click", () => this.deleteSelectedObject());
@@ -1053,32 +1236,172 @@ class TweenLabApp {
   }
 
   exportHTML5Player() {
-    const framesData = [];
-    for (let f = 1; f <= this.doc.endFrame; f++) {
-      const temp = document.createElement("canvas");
-      temp.width = this.doc.width;
-      temp.height = this.doc.height;
-      this.renderStage(temp.getContext("2d"), f, false);
-      framesData.push(temp.toDataURL("image/png"));
-    }
+    const projectPayload = JSON.parse(this.serializeProjectPayload("tweenlab.player"));
+    const safeData = JSON.stringify(projectPayload).replace(/</g, "\\u003c");
 
     const html = `<!DOCTYPE html>
-<html>
-<head><meta charset="UTF-8"><title>${this.doc.title} — TweenLab Player</title>
-<style>body{margin:0;background:#111;display:flex;justify-content:center;align-items:center;height:100vh}canvas{box-shadow:0 0 24px #000}</style>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>${this.doc.title} — TweenLab Player</title>
+  <style>
+    body { margin: 0; background: #141414; color: #f0f0f0; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; }
+    canvas { background: #ffffff; max-width: 95vw; max-height: 80vh; border: 1px solid #333; box-shadow: 0 0 24px rgba(0, 0, 0, 0.75); }
+    .bar { margin-top: 10px; display: flex; gap: 10px; align-items: center; }
+    button { padding: 4px 12px; cursor: pointer; }
+  </style>
 </head>
 <body>
-<canvas id="c" width="${this.doc.width}" height="${this.doc.height}"></canvas>
-<script>
-const frames=${JSON.stringify(framesData)}.map(src=>{const i=new Image();i.src=src;return i;});
-const ctx=document.getElementById('c').getContext('2d');
-let idx=0;
-setInterval(()=>{if(frames[idx].complete)ctx.drawImage(frames[idx],0,0);idx=(idx+1)%frames.length;},${1000 / this.doc.fps});
-</script>
-</body></html>`;
+  <canvas id="playerCanvas"></canvas>
+  <div class="bar">
+    <button id="playBtn">Pause</button>
+    <span id="info"></span>
+  </div>
+  <script>
+    const doc = ${safeData};
+    const canvas = document.getElementById("playerCanvas");
+    const ctx = canvas.getContext("2d");
+    canvas.width = doc.width || 800;
+    canvas.height = doc.height || 500;
+
+    let frame = 1;
+    let playing = true;
+
+    function getKeyframeAtOrBefore(layer, f) {
+      const keys = Object.keys(layer.keyframes || {}).map(Number).sort((a, b) => a - b);
+      let found = null;
+      for (const k of keys) {
+        if (k <= f) found = k;
+        else break;
+      }
+      return found;
+    }
+
+    function getNextKeyframeAfter(layer, f) {
+      const keys = Object.keys(layer.keyframes || {}).map(Number).sort((a, b) => a - b);
+      for (const k of keys) {
+        if (k > f) return k;
+      }
+      return null;
+    }
+
+    function getResolvedObjects(layer, f) {
+      const startKey = getKeyframeAtOrBefore(layer, f);
+      if (!startKey) return [];
+      const startData = layer.keyframes[startKey] || { objects: [], tween: false };
+      const startObjs = Array.isArray(startData) ? startData : (startData.objects || []);
+      if (startKey === f || !startData.tween) return startObjs;
+
+      const nextKey = getNextKeyframeAfter(layer, startKey);
+      if (!nextKey) return startObjs;
+
+      const endData = layer.keyframes[nextKey] || { objects: [] };
+      const endObjs = Array.isArray(endData) ? endData : (endData.objects || []);
+      const t = (f - startKey) / (nextKey - startKey);
+
+      return startObjs.map((obj, idx) => {
+        const target = endObjs.find(o => o.id === obj.id) || endObjs[idx];
+        if (!target) return obj;
+        const copy = Object.assign({}, obj);
+        if (typeof obj.x === "number" && typeof target.x === "number") copy.x = obj.x + (target.x - obj.x) * t;
+        if (typeof obj.y === "number" && typeof target.y === "number") copy.y = obj.y + (target.y - obj.y) * t;
+        if (typeof obj.w === "number" && typeof target.w === "number") copy.w = obj.w + (target.w - obj.w) * t;
+        if (typeof obj.h === "number" && typeof target.h === "number") copy.h = obj.h + (target.h - obj.h) * t;
+        if (typeof obj.rotation === "number" && typeof target.rotation === "number") copy.rotation = obj.rotation + (target.rotation - obj.rotation) * t;
+        if (typeof obj.opacity === "number" && typeof target.opacity === "number") copy.opacity = obj.opacity + (target.opacity - obj.opacity) * t;
+        return copy;
+      });
+    }
+
+    function drawObject(obj) {
+      ctx.save();
+      ctx.globalAlpha = obj.opacity ?? 1;
+      const rawW = obj.w ?? 40;
+      const rawH = obj.h ?? 40;
+      const bx = rawW < 0 ? obj.x + rawW : obj.x;
+      const by = rawH < 0 ? obj.y + rawH : obj.y;
+      const bw = Math.abs(rawW) || 40;
+      const bh = Math.abs(rawH) || 40;
+      if (obj.rotation) {
+        ctx.translate(bx + bw / 2, by + bh / 2);
+        ctx.rotate((obj.rotation * Math.PI) / 180);
+        ctx.translate(-(bx + bw / 2), -(by + bh / 2));
+      }
+      ctx.strokeStyle = obj.stroke || "#000000";
+      ctx.fillStyle = obj.fill || "#00ff00";
+      ctx.lineWidth = obj.strokeSize || 3;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+
+      if (obj.type === "brush" || obj.type === "pencil" || obj.type === "eraser") {
+        if (obj.points && obj.points.length) {
+          ctx.beginPath();
+          ctx.moveTo(obj.x + obj.points[0].x, obj.y + obj.points[0].y);
+          for (let i = 1; i < obj.points.length; i++) {
+            ctx.lineTo(obj.x + obj.points[i].x, obj.y + obj.points[i].y);
+          }
+          ctx.stroke();
+        }
+      } else if (obj.type === "line") {
+        ctx.beginPath();
+        ctx.moveTo(obj.x, obj.y);
+        ctx.lineTo(obj.x + (obj.w || 0), obj.y + (obj.h || 0));
+        ctx.stroke();
+      } else if (obj.type === "rect") {
+        ctx.fillRect(obj.x, obj.y, obj.w || 0, obj.h || 0);
+        if ((obj.strokeSize || 0) > 0) ctx.strokeRect(obj.x, obj.y, obj.w || 0, obj.h || 0);
+      } else if (obj.type === "oval" || obj.type === "circle") {
+        const w = obj.w ?? ((obj.radius || 32) * 2);
+        const h = obj.h ?? ((obj.radius || 32) * 2);
+        ctx.beginPath();
+        ctx.ellipse(obj.x + w / 2, obj.y + h / 2, Math.abs(w / 2), Math.abs(h / 2), 0, 0, Math.PI * 2);
+        ctx.fill();
+        if ((obj.strokeSize || 0) > 0) ctx.stroke();
+      } else if (obj.type === "text") {
+        ctx.font = "bold " + (obj.fontSize || 28) + "px sans-serif";
+        ctx.textBaseline = "top";
+        ctx.fillText(obj.text || "", obj.x, obj.y);
+      }
+      ctx.restore();
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = doc.bgColor || "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      const layers = doc.layers || [];
+      for (let i = layers.length - 1; i >= 0; i--) {
+        const layer = layers[i];
+        if (!layer || layer.visible === false) continue;
+        for (const obj of getResolvedObjects(layer, frame)) {
+          drawObject(obj);
+        }
+      }
+
+      document.getElementById("info").textContent = "Frame " + frame + " / " + (doc.endFrame || 48);
+    }
+
+    setInterval(() => {
+      if (!playing) return;
+      const total = doc.endFrame || 48;
+      frame = frame >= total ? 1 : frame + 1;
+      draw();
+    }, 1000 / (doc.fps || 24));
+
+    const playBtn = document.getElementById("playBtn");
+    playBtn.addEventListener("click", () => {
+      playing = !playing;
+      playBtn.textContent = playing ? "Pause" : "Play";
+    });
+
+    draw();
+  </script>
+</body>
+</html>`;
 
     this.downloadBlob(new Blob([html], { type: "text/html" }), `${this.doc.title}.html`);
-    this.log("Published standalone HTML5 animation file.");
+    this.log(`Exported standalone HTML player: ${this.doc.title}.html`);
   }
 
   extractDocFromParsed(parsed) {
@@ -1225,6 +1548,7 @@ setInterval(()=>{if(frames[idx].complete)ctx.drawImage(frames[idx],0,0);idx=(idx
           fill: this.fillColor,
           stroke: this.strokeColor,
           strokeSize: 3,
+          rotation: 0,
           opacity: 1
         });
         this.renderStage();
@@ -1248,6 +1572,7 @@ setInterval(()=>{if(frames[idx].complete)ctx.drawImage(frames[idx],0,0);idx=(idx
               type: "image",
               w: img.width,
               h: img.height,
+              rotation: 0,
               opacity: 1,
               _imgEl: img
             }
@@ -1310,7 +1635,6 @@ setInterval(()=>{if(frames[idx].complete)ctx.drawImage(frames[idx],0,0);idx=(idx
       });
     }
 
-    // Single delegated listener for all [data-action] elements
     document.addEventListener("click", (e) => {
       const target = e.target.closest("[data-action]");
       if (!target) return;
