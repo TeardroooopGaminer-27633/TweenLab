@@ -1,0 +1,43 @@
+CODETWEEN 1 - CODELIST (PLAIN TEXT)
+
+SHAPE / OBJECT CREATION
+createCircle(id, x, y, radius, color)
+Creates a circle object on the stage.
+Example: createCircle("ball", 160, 220, 32, "#00ff00")
+
+createBox(id, x, y, width, height, color)
+Creates a rectangular box object on the stage.
+Example: createBox("block", 120, 110, 90, 70, "#00a8ff")
+
+TWEEN COMMANDS
+moveTo(targetOrId, x, y, duration, ease)
+Moves an object to (x, y) over duration seconds.
+Example: moveTo("ball", 360, 220, 1.0, "easeInOut")
+
+scaleTo(targetOrId, scaleX, scaleY, duration, ease)
+Scales an object horizontally and vertically over duration seconds.
+Example: scaleTo("block", 1.5, 1.5, 0.8, "easeOut")
+
+rotateTo(targetOrId, angle, duration, ease)
+Rotates an object to angle in degrees over duration seconds.
+Example: rotateTo("block", 45, 0.75, "easeInOut")
+
+fadeTo(targetOrId, alpha, duration, ease)
+Changes opacity from 0.0 to 1.0 over duration seconds.
+Example: fadeTo("ball", 0.3, 0.6, "linear")
+
+TIMING AND EASING
+wait(duration)
+Pauses before the next step for duration seconds.
+Example: wait(0.5)
+
+ease presets: "linear", "easeIn", "easeOut", "easeInOut"
+Example: moveTo("ball", 400, 120, 1.2, "easeOut")
+
+EXAMPLE SEQUENCE
+createCircle("ball", 160, 220, 32, "#00ff00")
+createBox("block", 120, 110, 90, 70, "#00a8ff")
+moveTo("ball", 380, 140, 1.0, "easeInOut")
+scaleTo("block", 1.25, 1.25, 0.8, "easeOut")
+rotateTo("block", 90, 0.9, "easeInOut")
+fadeTo("ball", 0.5, 0.6, "linear")
