@@ -1,4 +1,4 @@
-// TweenLab v2.0.4 — Complete Studio Engine, Drag/Free Transform, Project Type Modal & CodeTween 1
+// TweenLab v2.0.4 — Full Studio Engine, Drag/Free Transform, Project Type Modal & CodeTween 1
 
 const DEFAULT_FPS = 24;
 const DEFAULT_WIDTH = 800;
@@ -130,7 +130,6 @@ class TweenLabStudio {
     this.render();
   }
 
-  // --- Logging & Output Panel ---
   log(msg) {
     const line = `[Frame ${this.project.currentFrame}] ${msg}`;
     this.logs.push(line);
@@ -145,7 +144,6 @@ class TweenLabStudio {
     }
   }
 
-  // --- Project Type Modal Before Creating a Project ---
   promptProjectType(onSelect, allowCancel = true) {
     const existing = document.getElementById("tweenlab-type-modal");
     if (existing) existing.remove();
@@ -269,7 +267,6 @@ class TweenLabStudio {
     this.promptProjectType((type) => this.createNewProject(type), allowCancel);
   }
 
-  // --- Layer, Frame & Object Helpers ---
   getActiveLayer() {
     return this.project.layers[0];
   }
@@ -387,7 +384,6 @@ class TweenLabStudio {
     this.log(`Added motion tween from frame ${startF} to ${endF}.`);
   }
 
-  // --- Tool & Coordinate Helpers ---
   setTool(toolName) {
     this.project.tool = toolName;
     if (this.canvas) {
@@ -489,7 +485,6 @@ class TweenLabStudio {
     return mx >= b.x && mx <= b.x + b.width && my >= b.y && my <= b.y + b.height;
   }
 
-  // --- Stage Mouse & Dragging Events ---
   bindStageEvents() {
     if (!this.canvas) return;
 
@@ -762,7 +757,6 @@ class TweenLabStudio {
     });
   }
 
-  // --- CodeTween 1 Engine (ActionScript 2.0–inspired, Easy to Understand) ---
   parseCodeTween1(source = this.project.codeTweenSource) {
     const lines = source
       .split(/\r?\n/)
@@ -901,7 +895,6 @@ class TweenLabStudio {
     if (fd) fd.objects = objs;
   }
 
-  // --- Playback ---
   play() {
     if (this.project.isPlaying) return;
     this.project.isPlaying = true;
@@ -951,7 +944,6 @@ class TweenLabStudio {
     else this.play();
   }
 
-  // --- Undo / Redo ---
   pushUndoState() {
     this.undoStack.push(JSON.stringify(this.project));
     if (this.undoStack.length > 60) this.undoStack.shift();
@@ -979,7 +971,6 @@ class TweenLabStudio {
     this.log("Redo.");
   }
 
-  // --- Rendering ---
   render() {
     if (!this.ctx || !this.canvas) return;
     const ctx = this.ctx;
@@ -1097,7 +1088,6 @@ class TweenLabStudio {
     ctx.restore();
   }
 
-  // --- Save / Open / Exports ---
   downloadFile(filename, content, mime = "application/json") {
     const blob = new Blob([content], { type: mime });
     const url = URL.createObjectURL(blob);
@@ -1205,7 +1195,6 @@ setInterval(draw, 1000 / (data.fps || 24));
     this.log("Exported Sprites + XML.");
   }
 
-  // --- UI Sync & Binding ---
   ensureCodeTweenEditor() {
     if (document.getElementById("codeTweenEditor")) return;
     const outputContainer =
