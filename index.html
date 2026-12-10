@@ -103,6 +103,17 @@
       font-size: 12px;
       white-space: pre-wrap;
     }
+    .codelist-plain {
+      margin: 8px 0 0;
+      padding: 8px;
+      font-family: Consolas, "Courier New", monospace;
+      font-size: 12px;
+      line-height: 1.45;
+      white-space: pre-wrap;
+      overflow: auto;
+      max-height: 320px;
+      border: 1px solid currentColor;
+    }
   </style>
 </head>
 <body>
@@ -279,10 +290,48 @@
 
           <div class="sub-panel" id="sub-CL1">
             <div class="prop-header">
-              <strong>About CodeTween 1</strong>
-              <button class="prop-btn" id="btnOpenCodeList" type="button">Code list.txt</button>
+              <strong>CodeTween 1 Code List</strong>
+              <button class="prop-btn" id="btnCopyCodeList" type="button">Copy</button>
             </div>
-            <p class="muted">Reference and sequence helpers for CodeTween 1.</p>
+            <pre class="codelist-plain" id="codeListPlain">CODETWEEN 1 - CODELIST
+
+SHAPES &amp; OBJECTS
+createCircle(name, x, y, radius, color)
+Example: createCircle("ball", 160, 220, 32, "#00ff00")
+
+createBox(name, x, y, width, height, color)
+Example: createBox("block", 120, 110, 90, 70, "#00a8ff")
+
+TWEEN COMMANDS
+moveTo(target, x, y, duration, ease)
+Example: moveTo("ball", 420, 220, 1.0, "easeInOut")
+
+scaleTo(target, scaleX, scaleY, duration, ease)
+Example: scaleTo("block", 1.5, 1.5, 0.8, "easeOut")
+
+rotateTo(target, angle, duration, ease)
+Example: rotateTo("block", 90, 0.75, "easeInOut")
+
+fadeTo(target, alpha, duration, ease)
+Example: fadeTo("ball", 0.3, 0.6, "linear")
+
+TIMING &amp; EASE
+wait(duration)
+Example: wait(0.5)
+
+Ease presets:
+linear
+easeIn
+easeOut
+easeInOut
+
+EXAMPLE SEQUENCE
+createCircle("ball", 160, 220, 32, "#00ff00")
+createBox("block", 120, 110, 90, 70, "#00a8ff")
+moveTo("ball", 420, 220, 1.0, "easeInOut")
+scaleTo("block", 1.4, 1.4, 0.8, "easeOut")
+rotateTo("block", 45, 0.8, "easeInOut")
+fadeTo("ball", 0.5, 0.6, "linear")</pre>
           </div>
         </div>
 
@@ -361,6 +410,21 @@
       if (dock && menuBar) {
         const btns = Array.from(dock.querySelectorAll(".tool-btn"));
         btns.slice(13).forEach((extra) => menuBar.appendChild(extra));
+      }
+
+      const copyBtn = document.getElementById("btnCopyCodeList");
+      const listEl = document.getElementById("codeListPlain");
+      if (copyBtn && listEl) {
+        copyBtn.addEventListener("click", async () => {
+          const text = listEl.textContent || "";
+          try {
+            await navigator.clipboard.writeText(text);
+            copyBtn.textContent = "Copied";
+            setTimeout(() => { copyBtn.textContent = "Copy"; }, 1000);
+          } catch (_) {
+            copyBtn.textContent = "Copy";
+          }
+        });
       }
     });
   </script>
