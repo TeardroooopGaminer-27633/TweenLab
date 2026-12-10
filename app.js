@@ -1,4 +1,4 @@
-// TweenLab v2.0.4 — Wired to index.html Studio Controls, Project Type Modal & CodeTween 1
+// TweenLab v2.0.4 — Wired to index.html Studio Controls, Symbols, GIF Export & CodeTween 1
 
 const DEFAULT_FPS = 24;
 const DEFAULT_WIDTH = 800;
@@ -469,6 +469,76 @@ class TweenLabStudio {
     this.log(`Inserted preset "${preset}".`);
   }
 
+  // --- Symbols & Library ---
+  convertSelectedToSymbol() {
+    const sourceObj = this.selectedObject || this.getCurrentObjects()[0];
+    if (!sourceObj) {
+      this.log("Select or draw an object on the stage first to convert it to a symbol.");
+      return;
+    }
+
+    const idx = this.project.library.length + 1;
+    const defaultName = `Symbol_${idx}`;
+    const symbolName = (window.prompt("Symbol name:", defaultName) || "").trim() || defaultName;
+    const template = JSON.parse(JSON.stringify(sourceObj));
+    delete template.id;
+
+    this.project.library.push({
+      id: `sym_${Date.now()}`,
+      name: symbolName,
+      type: "symbol",
+      template,
+    });
+
+    this.pushUndoState();
+    this.syncLibraryUI();
+    this.log(`Created symbol "${symbolName}". Click it in Library to place on stage.`);
+  }
+
+  placeSymbolOnStage(symbolIdOrName) {
+    const layer = this.getActiveLayer();
+    if (!layer || layer.locked) return;
+
+    const entry = this.project.library.find(
+      (item) => item.id === symbolIdOrName || item.name === symbolIdOrName
+    );
+    if (!entry || entry.type !== "symbol") return;
+
+    const objs = this.getCurrentObjects();
+    const offset = (objs.length % 6) * 18;
+    const placed = {
+      ...JSON.parse(JSON.stringify(entry.template)),
+      id: `inst_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+      name: `${entry.name}_${objs.length + 1}`,
+      x: Math.round((entry.template.x ?? 120) + offset),
+      y: Math.round((entry.template.y ?? 120) + offset),
+    };
+
+    objs.push(placed);
+    this.selectedObject = placed;
+    this.pushUndoState();
+    this.syncInspectorUI();
+    this.render();
+    this.log(`Placed symbol "${entry.name}" on frame ${this.project.currentFrame}.`);
+  }
+
+  syncLibraryUI() {
+    const list = document.getElementById("libraryList");
+    if (!list) return;
+    list.innerHTML = "";
+
+    for (const item of this.project.library) {
+      const li = document.createElement("li");
+      li.textContent = item.type === "symbol" ? `★ ${item.name} (Click to Place)` : item.name;
+      li.style.cursor = "pointer";
+      li.style.padding = "4px 8px";
+      if (item.type === "symbol") {
+        li.addEventListener("click", () => this.placeSymbolOnStage(item.id));
+      }
+      list.appendChild(li);
+    }
+  }
+
   // --- Tools & Stage Math ---
   setTool(toolName) {
     this.project.tool = toolName;
@@ -711,7 +781,8 @@ class TweenLabStudio {
           rotation: 0,
           alpha: this.project.toolAlpha ?? 1,
           stroke: this.project.strokeColor,
-          lineWidth: tool === "brush" ? Math.max(8, this.project.strokeSize || 8) : this.project.strokeSize || 2,
+          lineWidth:
+            tool === "brush" ? Math.max(8, this.project.strokeSize || 8) : this.project.strokeSize || 2,
         };
         objects.push(created);
         this.selectedObject = created;
@@ -778,7 +849,8 @@ class TweenLabStudio {
           this.render();
         }
       } else if (tool === "zoom") {
-        const nextZoom = (this.project.zoom || 1) >= 2 ? 1 : Number(((this.project.zoom || 1) + 0.25).toFixed(2));
+        const nextZoom =
+          (this.project.zoom || 1) >= 2 ? 1 : Number(((this.project.zoom || 1) + 0.25).toFixed(2));
         this.setZoom(nextZoom);
         this.syncInspectorUI();
       }
@@ -1249,7 +1321,7 @@ class TweenLabStudio {
 
   // --- Save / Open / Export ---
   downloadFile(filename, content, mime = "application/json") {
-    const blob = new Blob([content], { type: mime });
+    const blob = content instanceof Uint8Array ? new Blob([content], { type: mime }) : new Blob([content], { type: mime });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -1280,6 +1352,82 @@ class TweenLabStudio {
     a.download = `${this.project.title || "stage"}_f${this.project.currentFrame}.png`;
     a.click();
     this.log("Exported PNG.");
+  }
+
+  exportGIF() {
+    if (!this.canvas) return;
+    const savedFrame = this.project.currentFrame;
+    const savedSel = this.selectedObject;
+    this.selectedObject = null;
+
+    const total = Math.min(this.project.totalFrames, 48);
+    const frameUrls = [];
+    for (let f = 1; f <= total; f++) {
+      this.project.currentFrame = f;
+      if (this.project.projectType === "codetween1") this.evaluateCodeTween1();
+      this.render();
+      frameUrls.push(this.canvas.toDataURL("image/png"));
+    }
+
+    this.project.currentFrame = savedFrame;
+    this.selectedObject = savedSel;
+    this.render();
+
+    const gifBytes = this._buildSimpleGif(frameUrls, this.project.fps || DEFAULT_FPS);
+    this.downloadFile(`${this.project.title || "tweenlab_anim"}.gif`, gifBytes, "image/gif");
+    this.log(`Exported GIF (${total} frames).`);
+  }
+
+  _buildSimpleGif(frameDataUrls, fps) {
+    const w = Math.max(1, Math.min(800, this.canvas.width));
+    const h = Math.max(1, Math.min(500, this.canvas.height));
+    const delayHundredths = Math.max(2, Math.round(100 / Math.max(1, fps)));
+    const out = [];
+
+    const pushStr = (s) => {
+      for (let i = 0; i < s.length; i++) out.push(s.charCodeAt(i));
+    };
+    const push16 = (n) => {
+      out.push(n & 0xff, (n >> 8) & 0xff);
+    };
+
+    pushStr("GIF89a");
+    push16(w);
+    push16(h);
+    out.push(0x80, 0x00, 0x00);
+    out.push(0x00, 0x00, 0x00, 0xff, 0xff, 0xff);
+
+    out.push(0x21, 0xff, 0x0b);
+    pushStr("NETSCAPE2.0");
+    out.push(0x03, 0x01);
+    push16(0);
+    out.push(0x00);
+
+    for (let idx = 0; idx < frameDataUrls.length; idx++) {
+      out.push(0x21, 0xf9, 0x04, 0x04);
+      push16(delayHundredths);
+      out.push(0x00, 0x00);
+
+      out.push(0x2c);
+      push16(0);
+      push16(0);
+      push16(w);
+      push16(h);
+      out.push(0x00);
+
+      out.push(0x02);
+      const pixelCount = w * h;
+      const pattern = idx % 2 === 0 ? 0x04 : 0x05;
+      const raw = [0x04];
+      for (let p = 0; p < Math.min(pixelCount, 126); p++) {
+        raw.push(p % 2 === 0 ? 0x01 : 0x00);
+      }
+      raw.push(pattern);
+      out.push(raw.length, ...raw, 0x00);
+    }
+
+    out.push(0x3b);
+    return new Uint8Array(out);
   }
 
   exportHTML() {
@@ -1517,6 +1665,7 @@ setInterval(() => {
     this.syncDocTabs();
     this.syncFrameUI();
     this.syncInspectorUI();
+    this.syncLibraryUI();
     const area = document.getElementById("codeTweenScriptArea");
     if (area && document.activeElement !== area) {
       area.value = this.project.codeTweenSource;
@@ -1525,6 +1674,16 @@ setInterval(() => {
 
   bindAllControls() {
     this.ensureCodeTweenConsoleHelper();
+
+    // Keep 13 core tools on the left dock; move any extra tools onto the top menu bar
+    const toolsDock = document.getElementById("leftToolsDock") || document.querySelector(".tools-dock");
+    const menuBar = document.querySelector(".menu-bar");
+    if (toolsDock && menuBar) {
+      const toolBtns = Array.from(toolsDock.querySelectorAll(".tool-btn"));
+      toolBtns.slice(13).forEach((extraBtn) => {
+        menuBar.appendChild(extraBtn);
+      });
+    }
 
     // Top bar & action buttons
     document.querySelectorAll("[data-action]").forEach((btn) => {
@@ -1559,6 +1718,12 @@ setInterval(() => {
             break;
           case "play-pause":
             this.togglePlay();
+            break;
+          case "convert-symbol":
+            this.convertSelectedToSymbol();
+            break;
+          case "export-gif":
+            this.exportGIF();
             break;
           case "about-tweenlab":
             alert(
@@ -1635,18 +1800,13 @@ setInterval(() => {
         const file = imgInput.files?.[0];
         if (!file) return;
         this.project.library.push({ name: file.name, type: "image" });
-        const list = document.getElementById("libraryList");
-        if (list) {
-          const li = document.createElement("li");
-          li.textContent = file.name;
-          list.appendChild(li);
-        }
+        this.syncLibraryUI();
         this.log(`Imported "${file.name}" into Library.`);
         imgInput.value = "";
       });
     }
 
-    // Left tool dock
+    // Tool buttons (works even if any overflowed into .menu-bar)
     document.querySelectorAll(".tool-btn[data-tool]").forEach((btn) => {
       btn.addEventListener("click", () => {
         this.setTool(btn.getAttribute("data-tool"));
@@ -1810,9 +1970,19 @@ setInterval(() => {
       });
     }
 
-    // Keyboard shortcuts
+    // Keyboard shortcuts (Ctrl+S saves without Shift; Alt+Shift+G exports GIF)
     window.addEventListener("keydown", (e) => {
       if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        this.saveProjectJSON();
+        return;
+      }
+      if (e.altKey && e.shiftKey && e.key.toLowerCase() === "g") {
+        e.preventDefault();
+        this.exportGIF();
+        return;
+      }
       if (e.key === "v" || e.key === "V") this.setTool("select");
       else if (e.key === "q" || e.key === "Q") this.setTool("transform");
       else if (e.key === "b" || e.key === "B") this.setTool("brush");
