@@ -1,4 +1,4 @@
-// TweenLab v2.0.4 — Full Studio Engine, Drag/Free Transform, Project Type Modal & CodeTween 1
+// TweenLab v2.0.4 — Complete Studio Engine, Drag/Free Transform, Project Type Modal & CodeTween 1
 
 const DEFAULT_FPS = 24;
 const DEFAULT_WIDTH = 800;
@@ -105,10 +105,9 @@ class TweenLabStudio {
     this.project = createEmptyProject("animation");
 
     this.selectedObject = null;
-    this.dragMode = null; // null | "move" | "resize-tl" | "resize-tr" | "resize-bl" | "resize-br" | "draw" | "pan"
+    this.dragMode = null; // null | "move" | "resize-tl" | "resize-tr" | "resize-bl" | "resize-br" | "draw"
     this.dragOffsetX = 0;
     this.dragOffsetY = 0;
-    this.dragStartPos = null;
     this.dragStartObj = null;
     this.dragStartBounds = null;
     this.activeDrawShape = null;
@@ -122,7 +121,7 @@ class TweenLabStudio {
     this._frameAccumulator = 0;
 
     this.ensureCodeTweenEditor();
-    this.propagateFrameObjects(1, 48);
+    this.propagateFrameObjects(1, this.project.totalFrames);
     this.log("TweenLab v2.0.4 studio ready.");
     this.pushUndoState();
     this.bindStageEvents();
@@ -355,7 +354,7 @@ class TweenLabStudio {
     const endF = Math.min(this.project.totalFrames, startF + 12);
     const startObjs = this.getFrameData(startF, layer)?.objects || [];
     if (!startObjs.length) {
-      this.log("Select or place an object on the current frame before adding a tween.");
+      this.log("Place an object on the current frame before adding a tween.");
       return;
     }
 
@@ -643,6 +642,40 @@ class TweenLabStudio {
             this.render();
             break;
           }
+        }
+      } else if (tool === "eyedropper") {
+        for (let i = objects.length - 1; i >= 0; i--) {
+          if (this.hitTestObject(objects[i], pos.x, pos.y)) {
+            if (objects[i].fill) this.project.fillColor = objects[i].fill;
+            if (objects[i].stroke) this.project.strokeColor = objects[i].stroke;
+            this.setTool("select");
+            this.log(`Picked color ${this.project.fillColor}.`);
+            break;
+          }
+        }
+      } else if (tool === "text") {
+        const content = window.prompt("Enter text:", "Text");
+        if (content) {
+          const created = {
+            id: `obj_${Date.now()}`,
+            name: `Text_${objects.length + 1}`,
+            type: "text",
+            text: content,
+            x: Math.round(pos.x),
+            y: Math.round(pos.y),
+            width: Math.max(40, content.length * 9),
+            height: 24,
+            scaleX: 1,
+            scaleY: 1,
+            rotation: 0,
+            alpha: 1,
+            fill: this.project.strokeColor || "#111111",
+            stroke: this.project.strokeColor || "#111111",
+          };
+          objects.push(created);
+          this.selectedObject = created;
+          this.pushUndoState();
+          this.render();
         }
       } else if (tool === "zoom") {
         this.setZoom((this.project.zoom || 1) >= 2 ? 1 : (this.project.zoom || 1) + 0.25);
@@ -1027,6 +1060,11 @@ class TweenLabStudio {
         ctx.lineTo(obj.points[i].x, obj.points[i].y);
       }
       ctx.stroke();
+    } else if (obj.type === "text") {
+      ctx.font = `${Math.round(18 * sy)}px Segoe UI, sans-serif`;
+      ctx.textBaseline = "top";
+      ctx.fillStyle = obj.fill || "#111111";
+      ctx.fillText(obj.text || "Text", obj.x, obj.y);
     } else {
       const rw = (obj.width ?? 60) * sx;
       const rh = (obj.height ?? 60) * sy;
@@ -1202,8 +1240,8 @@ setInterval(draw, 1000 / (data.fps || 24));
     document.querySelectorAll("[data-frame-indicator]").forEach((el) => {
       el.textContent = text;
     });
-    const footer = Array.from(document.querySelectorAll("div, span, p")).find((el) =>
-      /Frame\s+\d+\s*\/\s*\d+/i.test(el.textContent || "") && el.children.length === 0
+    const footer = Array.from(document.querySelectorAll("div, span, p")).find(
+      (el) => /Frame\s+\d+\s*\/\s*\d+/i.test(el.textContent || "") && el.children.length === 0
     );
     if (footer) footer.textContent = text;
   }
@@ -1273,6 +1311,45 @@ setInterval(draw, 1000 / (data.fps || 24));
     onClick(byLabel("HTML"), () => this.exportHTML());
     onClick(byLabel("Sprites + XML"), () => this.exportSpritesXML());
 
+    // Tool rail buttons
+    const toolMap = [
+      { keys: ["select", "arrow", "pointer"], tool: "select" },
+      { keys: ["free transform", "freetransform", "transform"], tool: "freeTransform" },
+      { keys: ["rect", "rectangle", "square", "box"], tool: "rect" },
+      { keys: ["circle", "oval", "ellipse"], tool: "circle" },
+      { keys: ["line"], tool: "line" },
+      { keys: ["brush"], tool: "brush" },
+      { keys: ["pen", "pencil"], tool: "pen" },
+      { keys: ["eraser", "erase"], tool: "eraser" },
+      { keys: ["fill", "bucket"], tool: "fill" },
+      { keys: ["eyedropper", "picker", "dropper"], tool: "eyedropper" },
+      { keys: ["hand", "pan"], tool: "hand" },
+      { keys: ["zoom", "magnifier"], tool: "zoom" },
+      { keys: ["text", "type"], tool: "text" },
+    ];
+
+    document.querySelectorAll("button, [role='button'], .tool-btn, [data-tool]").forEach((el) => {
+      if (el.closest("#tweenlab-type-modal")) return;
+      const explicitTool = el.getAttribute("data-tool");
+      if (explicitTool) {
+        el.addEventListener("click", () => this.setTool(explicitTool));
+        return;
+      }
+      const label = (
+        el.getAttribute("title") ||
+        el.getAttribute("aria-label") ||
+        el.textContent ||
+        ""
+      )
+        .trim()
+        .toLowerCase();
+      if (!label) return;
+      const match = toolMap.find((entry) => entry.keys.some((k) => label.includes(k)));
+      if (match) {
+        el.addEventListener("click", () => this.setTool(match.tool));
+      }
+    });
+
     // Zoom dropdown
     document.querySelectorAll("select").forEach((sel) => {
       const hasZoomOption = Array.from(sel.options).some((o) => o.textContent.includes("%"));
@@ -1318,6 +1395,4 @@ window.TweenLabApp = TweenLabStudio;
 
 document.addEventListener("DOMContentLoaded", () => {
   window.tweenLab = new TweenLabStudio();
-  // Uncomment the next line if you also want the project-type modal on initial page load:
-  // window.tweenLab.openNewProjectWizard(true);
 });
