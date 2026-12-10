@@ -10,6 +10,8 @@
     easeInOut: (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2)
   };
 
+  const imageCache = new Map();
+
   function clamp(val, min, max) {
     return Math.max(min, Math.min(max, val));
   }
@@ -31,6 +33,21 @@
       .replace(/\\\\/g, "\\");
   }
 
+  function getCachedImage(src) {
+    if (!src) return null;
+    if (imageCache.has(src)) {
+      const entry = imageCache.get(src);
+      return entry.complete ? entry : null;
+    }
+    const img = new Image();
+    img.onload = () => {
+      renderStage();
+    };
+    img.src = src;
+    imageCache.set(src, img);
+    return img.complete ? img : null;
+  }
+
   function cloneObject(obj) {
     return {
       id: obj.id || `obj_${Math.random().toString(36).slice(2, 8)}`,
@@ -50,6 +67,7 @@
       strokeWidth: Number.isFinite(Number(obj.strokeWidth)) ? Number(obj.strokeWidth) : 4,
       text: obj.text || "",
       fontSize: Number(obj.fontSize) || 28,
+      src: obj.src || "",
       points: Array.isArray(obj.points)
         ? obj.points.map((p) => ({ x: Number(p.x) || 0, y: Number(p.y) || 0 }))
         : []
@@ -69,7 +87,9 @@
   function createLayer(name, endFrame = 48) {
     const frames = [];
     for (let i = 1; i <= endFrame; i++) {
-      frames.push(createFrame(i, { isKeyframe: i === 1, tween: false, objects: [], codeTweenSource: "" }));
+      frames.push(
+        createFrame(i, { isKeyframe: i === 1, tween: false, objects: [], codeTweenSource: "" })
+      );
     }
     return {
       name: name || "Layer 1",
@@ -79,10 +99,12 @@
     };
   }
 
-  function createDocument(title = "Untitled-1") {
+  function createDocument(title = "Untitled-1", projectType = "animation-code") {
     const endFrame = 48;
+    const normalizedType = projectType === "code-only" ? "code-only" : "animation-code";
     const doc = {
       title,
+      projectType: normalizedType,
       width: 800,
       height: 500,
       bgColor: "#ffffff",
@@ -101,6 +123,7 @@
 
   function snapshotState(doc) {
     return {
+      projectType: doc.projectType || "animation-code",
       width: doc.width,
       height: doc.height,
       bgColor: doc.bgColor,
@@ -108,6 +131,7 @@
       endFrame: doc.endFrame,
       currentFrame: doc.currentFrame,
       activeLayerIndex: doc.activeLayerIndex,
+      library: doc.library.map(cloneObject),
       layers: doc.layers.map((layer) => ({
         name: layer.name,
         visible: layer.visible,
@@ -125,6 +149,7 @@
   }
 
   function applySnapshot(doc, snap) {
+    doc.projectType = snap.projectType || "animation-code";
     doc.width = snap.width;
     doc.height = snap.height;
     doc.bgColor = snap.bgColor;
@@ -132,6 +157,7 @@
     doc.endFrame = snap.endFrame;
     doc.currentFrame = snap.currentFrame;
     doc.activeLayerIndex = snap.activeLayerIndex;
+    doc.library = Array.isArray(snap.library) ? snap.library.map(cloneObject) : [];
     doc.layers = snap.layers.map((layer) => ({
       name: layer.name,
       visible: layer.visible,
@@ -159,6 +185,7 @@
     const lines = [
       "TWEENLAB_TL_FILE 2.0.4",
       `TITLE ${escapeTlText(doc.title)}`,
+      `PROJECT_TYPE ${escapeTlText(doc.projectType || "animation-code")}`,
       `WIDTH ${Number(doc.width) || 800}`,
       `HEIGHT ${Number(doc.height) || 500}`,
       `BG ${escapeTlText(doc.bgColor)}`,
@@ -205,7 +232,8 @@
               o.strokeWidth,
               o.fontSize,
               escapeTlText(o.text),
-              escapeTlText(ptsStr)
+              escapeTlText(ptsStr),
+              escapeTlText(o.src || "")
             ].join("|")
           );
         });
@@ -221,7 +249,7 @@
 
   function parseTlToDoc(rawText, fallbackTitle = "Loaded") {
     const rawLines = String(rawText ?? "").split(/\r?\n/);
-    const doc = createDocument(fallbackTitle.replace(/\.tl$/i, ""));
+    const doc = createDocument(fallbackTitle.replace(/\.tl$/i, ""), "animation-code");
     let currentLayer = null;
     let currentFrame = null;
 
@@ -233,6 +261,9 @@
 
       if (tag === "TITLE") {
         doc.title = unescapeTlText(rest) || fallbackTitle;
+      } else if (tag === "PROJECT_TYPE") {
+        const pt = unescapeTlText(rest);
+        doc.projectType = pt === "code-only" ? "code-only" : "animation-code";
       } else if (tag === "WIDTH") {
         doc.width = Math.max(1, Number(rest) || 800);
       } else if (tag === "HEIGHT") {
@@ -251,7 +282,8 @@
         doc.layers = [];
       } else if (tag === "LAYER_START") {
         const parts = rest.split(" ");
-        const name = unescapeTlText(parts.slice(1, -2).join(" ")) || `Layer ${doc.layers.length + 1}`;
+        const name =
+          unescapeTlText(parts.slice(1, -2).join(" ")) || `Layer ${doc.layers.length + 1}`;
         const visible = parts[parts.length - 2] !== "0";
         const locked = parts[parts.length - 1] === "1";
         currentLayer = { name, visible, locked, frames: [] };
@@ -262,7 +294,12 @@
         const hasThree = parts.length >= 3;
         const isKeyframe = hasThree ? parts[1] === "1" : fNum === 1;
         const tween = hasThree ? parts[2] === "1" : parts[1] === "1";
-        currentFrame = createFrame(fNum, { isKeyframe, tween, objects: [], codeTweenSource: "" });
+        currentFrame = createFrame(fNum, {
+          isKeyframe,
+          tween,
+          objects: [],
+          codeTweenSource: ""
+        });
         currentLayer.frames.push(currentFrame);
       } else if (tag === "CODETWEEN" && currentFrame) {
         currentFrame.codeTweenSource = unescapeTlText(rest);
@@ -295,7 +332,8 @@
             strokeWidth: Number(cols[15]) || 4,
             fontSize: Number(cols[16]) || 28,
             text: unescapeTlText(cols[17]) || "",
-            points
+            points,
+            src: unescapeTlText(cols[19] || "")
           })
         );
       } else if (tag === "FRAME_END") {
@@ -311,7 +349,9 @@
     doc.layers.forEach((layer) => {
       while (layer.frames.length < doc.endFrame) {
         const nextIdx = layer.frames.length + 1;
-        layer.frames.push(createFrame(nextIdx, { isKeyframe: false, tween: false, objects: [], codeTweenSource: "" }));
+        layer.frames.push(
+          createFrame(nextIdx, { isKeyframe: false, tween: false, objects: [], codeTweenSource: "" })
+        );
       }
       layer.frames[0].isKeyframe = true;
       layer.frames.forEach((fr, idx) => {
@@ -325,6 +365,73 @@
     doc.redoStack = [];
     pushUndoSnapshot(doc);
     return doc;
+  }
+
+  function promptProjectType(onSelect) {
+    const existing = document.getElementById("projectTypeModal");
+    if (existing) existing.remove();
+
+    const modal = document.createElement("div");
+    modal.id = "projectTypeModal";
+    modal.style.position = "fixed";
+    modal.style.inset = "0";
+    modal.style.background = "rgba(0, 0, 20, 0.72)";
+    modal.style.display = "flex";
+    modal.style.alignItems = "center";
+    modal.style.justifyContent = "center";
+    modal.style.zIndex = "9999";
+
+    const box = document.createElement("div");
+    box.style.background = "#000070";
+    box.style.color = "#00ff00";
+    box.style.border = "2px solid #00ff00";
+    box.style.padding = "16px";
+    box.style.minWidth = "320px";
+    box.style.fontFamily = "Consolas, monospace";
+
+    const title = document.createElement("div");
+    title.textContent = "Select Project Type";
+    title.style.fontWeight = "bold";
+    title.style.marginBottom = "12px";
+
+    const btnRow = document.createElement("div");
+    btnRow.style.display = "flex";
+    btnRow.style.flexDirection = "column";
+    btnRow.style.gap = "8px";
+
+    const animBtn = document.createElement("button");
+    animBtn.type = "button";
+    animBtn.className = "prop-btn";
+    animBtn.textContent = "Animation + Code (Stage, Timeline & CodeTween 1)";
+
+    const codeBtn = document.createElement("button");
+    codeBtn.type = "button";
+    codeBtn.className = "prop-btn";
+    codeBtn.textContent = "Code Only (Pro Script Editor)";
+
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "mini-btn";
+    cancelBtn.textContent = "Cancel";
+
+    const closeAndRun = (type) => {
+      modal.remove();
+      if (type && typeof onSelect === "function") {
+        onSelect(type);
+      }
+    };
+
+    animBtn.addEventListener("click", () => closeAndRun("animation-code"));
+    codeBtn.addEventListener("click", () => closeAndRun("code-only"));
+    cancelBtn.addEventListener("click", () => closeAndRun(null));
+
+    btnRow.appendChild(animBtn);
+    btnRow.appendChild(codeBtn);
+    btnRow.appendChild(cancelBtn);
+    box.appendChild(title);
+    box.appendChild(btnRow);
+    modal.appendChild(box);
+    document.body.appendChild(modal);
   }
 
   const appState = {
@@ -343,6 +450,7 @@
     selectedObjectId: null,
     drawingObj: null,
     dragOffset: null,
+    resizeState: null,
     lastPlayTick: 0
   };
 
@@ -359,7 +467,11 @@
   function getCurrentFrame(layer, frameNum, doc = getDoc()) {
     if (!layer || !Array.isArray(layer.frames) || !layer.frames.length) return null;
     const maxF = doc ? doc.endFrame : layer.frames.length;
-    const idx = clamp((Number(frameNum) || 1) - 1, 0, Math.min(layer.frames.length - 1, maxF - 1));
+    const idx = clamp(
+      (Number(frameNum) || 1) - 1,
+      0,
+      Math.min(layer.frames.length - 1, maxF - 1)
+    );
     return layer.frames[idx] || null;
   }
 
@@ -374,6 +486,247 @@
   function setStatus(msg) {
     const el = document.getElementById("statusText");
     if (el) el.textContent = msg;
+  }
+
+  function setupProCodeWorkspace() {
+    const stageArea = document.querySelector(".stage-area");
+    if (!stageArea || document.getElementById("proCodeWorkspace")) return;
+
+    const proBox = document.createElement("div");
+    proBox.id = "proCodeWorkspace";
+    proBox.style.display = "none";
+    proBox.style.flexDirection = "column";
+    proBox.style.flex = "1";
+    proBox.style.minHeight = "0";
+    proBox.style.padding = "8px";
+    proBox.style.gap = "8px";
+
+    const topRow = document.createElement("div");
+    topRow.style.display = "flex";
+    topRow.style.alignItems = "center";
+    topRow.style.gap = "8px";
+
+    const badge = document.createElement("span");
+    badge.textContent = "CodeTween 1 — Pro Script";
+    badge.style.fontWeight = "bold";
+
+    const runProBtn = document.createElement("button");
+    runProBtn.type = "button";
+    runProBtn.id = "btnRunProCode";
+    runProBtn.className = "prop-btn";
+    runProBtn.textContent = "Run Script";
+
+    const togglePreviewBtn = document.createElement("button");
+    togglePreviewBtn.type = "button";
+    togglePreviewBtn.id = "btnToggleProCanvas";
+    togglePreviewBtn.className = "mini-btn";
+    togglePreviewBtn.textContent = "Stage Preview";
+
+    topRow.appendChild(badge);
+    topRow.appendChild(runProBtn);
+    topRow.appendChild(togglePreviewBtn);
+
+    const proEditor = document.createElement("textarea");
+    proEditor.id = "proCodeEditor";
+    proEditor.style.flex = "1";
+    proEditor.style.minHeight = "180px";
+    proEditor.style.width = "100%";
+    proEditor.style.boxSizing = "border-box";
+    proEditor.style.fontFamily = 'Consolas, "Courier New", monospace';
+    proEditor.style.fontSize = "13px";
+    proEditor.placeholder =
+      '// Tweenlab Code Only (Pro)\ncreateCircle("ball", 160, 220, 32, "#00ff00")\nmoveTo("ball", 420, 220, 1.0, "easeInOut")';
+
+    const proPreviewWrap = document.createElement("div");
+    proPreviewWrap.id = "proStagePreviewWrap";
+    proPreviewWrap.style.display = "none";
+    proPreviewWrap.style.maxHeight = "220px";
+    proPreviewWrap.style.overflow = "auto";
+    proPreviewWrap.style.border = "1px solid currentColor";
+
+    proBox.appendChild(topRow);
+    proBox.appendChild(proEditor);
+    proBox.appendChild(proPreviewWrap);
+    stageArea.appendChild(proBox);
+
+    runProBtn.addEventListener("click", () => {
+      const doc = getDoc();
+      const layer = getActiveLayer(doc);
+      if (!doc || !layer) return;
+      const fr = ensureEditableFrameObjects(layer, doc.currentFrame, doc);
+      if (!fr) return;
+      fr.codeTweenSource = proEditor.value;
+      const outEditor = document.getElementById("codeTweenEditor");
+      if (outEditor) outEditor.value = proEditor.value;
+      pushUndoSnapshot(doc);
+      renderAll();
+      logOutput(`Ran Pro CodeTween 1 script on Frame ${doc.currentFrame}`);
+      setStatus(`Executed script • ${doc.title}.tl`);
+    });
+
+    togglePreviewBtn.addEventListener("click", () => {
+      const shown = proPreviewWrap.style.display !== "none";
+      proPreviewWrap.style.display = shown ? "none" : "block";
+      syncProjectModeUI();
+    });
+
+    proEditor.addEventListener("input", () => {
+      const doc = getDoc();
+      const layer = getActiveLayer(doc);
+      if (!doc || !layer) return;
+      const fr = getCurrentFrame(layer, doc.currentFrame, doc);
+      if (fr) fr.codeTweenSource = proEditor.value;
+    });
+  }
+
+  function syncProjectModeUI() {
+    const doc = getDoc();
+    const proBox = document.getElementById("proCodeWorkspace");
+    const viewport = document.querySelector(".stage-viewport");
+    const proPreviewWrap = document.getElementById("proStagePreviewWrap");
+    const canvasWrapper = document.getElementById("canvasWrapper");
+    const leftDock = document.getElementById("leftToolsDock");
+    if (!doc) return;
+
+    const isCodeOnly = doc.projectType === "code-only";
+    if (leftDock) leftDock.style.display = isCodeOnly ? "none" : "";
+
+    if (proBox && viewport) {
+      if (isCodeOnly) {
+        proBox.style.display = "flex";
+        if (proPreviewWrap && proPreviewWrap.style.display !== "none" && canvasWrapper) {
+          if (canvasWrapper.parentElement !== proPreviewWrap) {
+            proPreviewWrap.appendChild(canvasWrapper);
+          }
+          viewport.style.display = "none";
+        } else {
+          viewport.style.display = "none";
+        }
+      } else {
+        proBox.style.display = "none";
+        viewport.style.display = "";
+        if (canvasWrapper && canvasWrapper.parentElement !== viewport) {
+          viewport.appendChild(canvasWrapper);
+        }
+      }
+    }
+
+    const proEditor = document.getElementById("proCodeEditor");
+    const layer = getActiveLayer(doc);
+    const fr = getCurrentFrame(layer, doc.currentFrame, doc);
+    if (proEditor && fr && document.activeElement !== proEditor) {
+      proEditor.value = fr.codeTweenSource || "";
+    }
+  }
+
+  function getObjectBoxSize(obj) {
+    if (obj.type === "oval") {
+      const r = Math.max(
+        8,
+        Number(obj.radius) || Math.min(Math.abs(obj.w), Math.abs(obj.h)) / 2 || 25
+      );
+      return { w: r * 2, h: r * 2 };
+    }
+    return {
+      w: Math.max(16, Math.abs(Number(obj.w) || 60)),
+      h: Math.max(16, Math.abs(Number(obj.h) || 60))
+    };
+  }
+
+  function hitTestResizeHandle(pt, obj) {
+    if (!obj || obj.id !== appState.selectedObjectId) return null;
+    const box = getObjectBoxSize(obj);
+    const halfW = (box.w * Math.abs(obj.scaleX || 1)) / 2;
+    const halfH = (box.h * Math.abs(obj.scaleY || 1)) / 2;
+    const handleR = 9;
+
+    const handles = [
+      { key: "nw", x: obj.x - halfW, y: obj.y - halfH },
+      { key: "ne", x: obj.x + halfW, y: obj.y - halfH },
+      { key: "se", x: obj.x + halfW, y: obj.y + halfH },
+      { key: "sw", x: obj.x - halfW, y: obj.y + halfH }
+    ];
+
+    for (const h of handles) {
+      if (Math.abs(pt.x - h.x) <= handleR && Math.abs(pt.y - h.y) <= handleR) {
+        return h.key;
+      }
+    }
+    return null;
+  }
+
+  function renderObjectInspector() {
+    const body = document.getElementById("objectInspectorBody");
+    const doc = getDoc();
+    const layer = getActiveLayer(doc);
+    if (!body || !doc || !layer) return;
+
+    const objs = evaluateLayerObjectsAtFrame(layer, doc.currentFrame, doc.fps);
+    const target = objs.find((o) => o.id === appState.selectedObjectId);
+
+    if (!target) {
+      body.innerHTML = `<p class="muted">Select an object with Free Transform (V or Q) to resize or rotate.</p>`;
+      return;
+    }
+
+    body.innerHTML = `
+      <div class="prop-group">
+        <div class="prop-group-title">▾ ${escapeTlText(target.name)} (${escapeTlText(target.type)})</div>
+        <div class="prop-row">
+          <label for="objPropW">W</label>
+          <input type="number" id="objPropW" min="4" max="2000" value="${Math.round(target.w)}" />
+          <label for="objPropH">H</label>
+          <input type="number" id="objPropH" min="4" max="2000" value="${Math.round(target.h)}" />
+        </div>
+        <div class="prop-row">
+          <label for="objPropX">X</label>
+          <input type="number" id="objPropX" value="${Math.round(target.x)}" />
+          <label for="objPropY">Y</label>
+          <input type="number" id="objPropY" value="${Math.round(target.y)}" />
+        </div>
+        <div class="prop-row">
+          <label for="objPropRot">Rot</label>
+          <input type="number" id="objPropRot" value="${Math.round(target.rotation)}" />
+          <label for="objPropAlpha">Alpha</label>
+          <input type="number" id="objPropAlpha" min="0" max="1" step="0.05" value="${target.alpha}" />
+        </div>
+      </div>
+    `;
+
+    const applyObjEdit = () => {
+      const fr = ensureEditableFrameObjects(layer, doc.currentFrame, doc);
+      if (!fr) return;
+      const editable = fr.objects.find((o) => o.id === target.id);
+      if (!editable) return;
+
+      const wEl = document.getElementById("objPropW");
+      const hEl = document.getElementById("objPropH");
+      const xEl = document.getElementById("objPropX");
+      const yEl = document.getElementById("objPropY");
+      const rotEl = document.getElementById("objPropRot");
+      const alEl = document.getElementById("objPropAlpha");
+
+      if (wEl) {
+        editable.w = Math.max(4, Number(wEl.value) || editable.w);
+        if (editable.type === "oval") editable.radius = editable.w / 2;
+      }
+      if (hEl) {
+        editable.h = Math.max(4, Number(hEl.value) || editable.h);
+        if (editable.type === "oval") editable.radius = Math.min(editable.w, editable.h) / 2;
+      }
+      if (xEl) editable.x = Number(xEl.value) || 0;
+      if (yEl) editable.y = Number(yEl.value) || 0;
+      if (rotEl) editable.rotation = Number(rotEl.value) || 0;
+      if (alEl) editable.alpha = clamp(Number(alEl.value) ?? 1, 0, 1);
+
+      pushUndoSnapshot(doc);
+      renderAll();
+    };
+
+    ["objPropW", "objPropH", "objPropX", "objPropY", "objPropRot", "objPropAlpha"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener("change", applyObjEdit);
+    });
   }
 
   function runCodeTweenScript(scriptText, baseObjects, fps, frameNum) {
@@ -439,11 +792,8 @@
         });
         byName.set(objName, obj);
         const existingIdx = objects.findIndex((item) => item.name === objName);
-        if (existingIdx >= 0) {
-          objects[existingIdx] = obj;
-        } else {
-          objects.push(obj);
-        }
+        if (existingIdx >= 0) objects[existingIdx] = obj;
+        else objects.push(obj);
       } else if (cmd === "createBox") {
         const [name, x, y, w, h, color] = args;
         const objName = String(name || `box_${objects.length + 1}`);
@@ -463,11 +813,8 @@
         });
         byName.set(objName, obj);
         const existingIdx = objects.findIndex((item) => item.name === objName);
-        if (existingIdx >= 0) {
-          objects[existingIdx] = obj;
-        } else {
-          objects.push(obj);
-        }
+        if (existingIdx >= 0) objects[existingIdx] = obj;
+        else objects.push(obj);
       } else if (cmd === "wait") {
         cursorTime += Math.max(0, Number(args[0]) || 0);
       } else if (cmd === "moveTo" || cmd === "scaleTo" || cmd === "rotateTo" || cmd === "fadeTo") {
@@ -611,7 +958,16 @@
     ctx.strokeStyle = obj.stroke || "#000000";
     ctx.lineWidth = Number(obj.strokeWidth) || 4;
 
-    if (obj.type === "oval") {
+    if (obj.type === "image" && obj.src) {
+      const img = getCachedImage(obj.src);
+      const w = Math.max(8, Number(obj.w) || 120);
+      const h = Math.max(8, Number(obj.h) || 90);
+      if (img) {
+        ctx.drawImage(img, -w / 2, -h / 2, w, h);
+      } else {
+        ctx.strokeRect(-w / 2, -h / 2, w, h);
+      }
+    } else if (obj.type === "oval") {
       const r = Math.max(
         4,
         Number(obj.radius) || Math.min(Math.abs(obj.w), Math.abs(obj.h)) / 2 || 25
@@ -638,7 +994,7 @@
       }
     } else if (obj.type === "text") {
       ctx.font = `${Number(obj.fontSize) || 28}px Consolas, monospace`;
-      ctx.fillText(obj.text || "Text", -obj.w / 2, obj.h / 4);
+      ctx.fillText(obj.text || "Tweenlab", -obj.w / 2, obj.h / 4);
     } else {
       const w = Number(obj.w) || 60;
       const h = Number(obj.h) || 60;
@@ -647,14 +1003,29 @@
     }
 
     if (obj.id === appState.selectedObjectId && !appState.isPlaying) {
-      const boxW = Math.max(24, (Math.abs(obj.w) || (obj.radius || 25) * 2) * Math.abs(obj.scaleX || 1));
-      const boxH = Math.max(24, (Math.abs(obj.h) || (obj.radius || 25) * 2) * Math.abs(obj.scaleY || 1));
+      const box = getObjectBoxSize(obj);
+      const halfW = box.w / 2;
+      const halfH = box.h / 2;
       ctx.save();
       ctx.globalAlpha = 1;
       ctx.strokeStyle = "#00ff00";
       ctx.lineWidth = 1.5;
       ctx.setLineDash([4, 3]);
-      ctx.strokeRect(-boxW / 2 - 4, -boxH / 2 - 4, boxW + 8, boxH + 8);
+      ctx.strokeRect(-halfW - 4, -halfH - 4, box.w + 8, box.h + 8);
+      ctx.setLineDash([]);
+
+      const corners = [
+        [-halfW - 4, -halfH - 4],
+        [halfW + 4, -halfH - 4],
+        [halfW + 4, halfH + 4],
+        [-halfW - 4, halfH + 4]
+      ];
+      ctx.fillStyle = "#ffffff";
+      ctx.strokeStyle = "#000070";
+      corners.forEach(([cx, cy]) => {
+        ctx.fillRect(cx - 4, cy - 4, 8, 8);
+        ctx.strokeRect(cx - 4, cy - 4, 8, 8);
+      });
       ctx.restore();
     }
 
@@ -760,7 +1131,8 @@
       const editor = document.createElement("textarea");
       editor.id = "codeTweenEditor";
       editor.rows = 4;
-      editor.placeholder = 'createCircle("ball", 160, 220, 32, "#00ff00")\nmoveTo("ball", 420, 220, 1.0, "easeInOut")';
+      editor.placeholder =
+        'createCircle("ball", 160, 220, 32, "#00ff00")\nmoveTo("ball", 420, 220, 1.0, "easeInOut")';
       editor.style.width = "calc(100% - 24px)";
       editor.style.margin = "6px 12px";
       editor.style.fontFamily = "Consolas, monospace";
@@ -776,6 +1148,8 @@
         const fr = ensureEditableFrameObjects(layer, doc.currentFrame, doc);
         if (!fr) return;
         fr.codeTweenSource = editor.value;
+        const proEditor = document.getElementById("proCodeEditor");
+        if (proEditor) proEditor.value = editor.value;
         pushUndoSnapshot(doc);
         renderAll();
         logOutput(`Executed CodeTween 1 on Frame ${doc.currentFrame}`);
@@ -790,11 +1164,42 @@
 
   function syncCodeTweenEditorFromFrame() {
     const editor = document.getElementById("codeTweenEditor");
+    const proEditor = document.getElementById("proCodeEditor");
     const doc = getDoc();
     const layer = getActiveLayer(doc);
-    if (!editor || !doc || !layer) return;
+    if (!doc || !layer) return;
     const fr = getCurrentFrame(layer, doc.currentFrame, doc);
-    editor.value = fr ? fr.codeTweenSource || "" : "";
+    const val = fr ? fr.codeTweenSource || "" : "";
+    if (editor && document.activeElement !== editor) editor.value = val;
+    if (proEditor && document.activeElement !== proEditor) proEditor.value = val;
+  }
+
+  function renderLibraryList() {
+    const listEl = document.getElementById("libraryList");
+    const doc = getDoc();
+    if (!listEl || !doc) return;
+    listEl.innerHTML = "";
+    doc.library.forEach((item) => {
+      const li = document.createElement("li");
+      li.textContent = `${item.name} (${item.type})`;
+      li.style.cursor = "pointer";
+      li.addEventListener("click", () => {
+        const layer = getActiveLayer(doc);
+        if (!layer || layer.locked) return;
+        const fr = ensureEditableFrameObjects(layer, doc.currentFrame, doc);
+        if (!fr) return;
+        const placed = cloneObject(item);
+        placed.id = `obj_${Math.random().toString(36).slice(2, 8)}`;
+        placed.x = doc.width / 2;
+        placed.y = doc.height / 2;
+        fr.objects.push(placed);
+        appState.selectedObjectId = placed.id;
+        pushUndoSnapshot(doc);
+        renderObjectInspector();
+        renderAll();
+      });
+      listEl.appendChild(li);
+    });
   }
 
   function renderTimelineAndTabs() {
@@ -808,12 +1213,16 @@
         const tab = document.createElement("button");
         tab.type = "button";
         tab.className = `doc-tab${idx === appState.activeDocIndex ? " active" : ""}`;
-        tab.textContent = `${d.title}.tl`;
+        const modeTag = d.projectType === "code-only" ? " [Code]" : "";
+        tab.textContent = `${d.title}.tl${modeTag}`;
         tab.addEventListener("click", () => {
           appState.activeDocIndex = idx;
           appState.selectedObjectId = null;
           syncInputsFromDoc();
+          syncProjectModeUI();
           syncCodeTweenEditorFromFrame();
+          renderLibraryList();
+          renderObjectInspector();
           renderAll();
         });
         docTabsEl.appendChild(tab);
@@ -830,6 +1239,7 @@
         row.addEventListener("click", () => {
           doc.activeLayerIndex = idx;
           syncCodeTweenEditorFromFrame();
+          renderObjectInspector();
           renderTimelineAndTabs();
         });
         layersListEl.appendChild(row);
@@ -847,6 +1257,7 @@
         cell.addEventListener("click", () => {
           doc.currentFrame = f;
           syncCodeTweenEditorFromFrame();
+          renderObjectInspector();
           renderAll();
         });
         rulerEl.appendChild(cell);
@@ -867,6 +1278,7 @@
             doc.activeLayerIndex = lIdx;
             doc.currentFrame = f;
             syncCodeTweenEditorFromFrame();
+            renderObjectInspector();
             renderAll();
           });
           track.appendChild(cell);
@@ -919,7 +1331,7 @@
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${doc.title || "TweenLab"}.tl`;
+    a.download = `${doc.title || "Tweenlab"}.tl`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -933,13 +1345,20 @@
     if (!doc) return;
 
     if (action === "new-doc") {
-      const nextNum = appState.docs.length + 1;
-      appState.docs.push(createDocument(`Untitled-${nextNum}`));
-      appState.activeDocIndex = appState.docs.length - 1;
-      syncInputsFromDoc();
-      syncCodeTweenEditorFromFrame();
-      renderAll();
-      setStatus(`Created Untitled-${nextNum}.tl`);
+      promptProjectType((selectedType) => {
+        const nextNum = appState.docs.length + 1;
+        appState.docs.push(createDocument(`Untitled-${nextNum}`, selectedType));
+        appState.activeDocIndex = appState.docs.length - 1;
+        appState.selectedObjectId = null;
+        syncInputsFromDoc();
+        syncProjectModeUI();
+        syncCodeTweenEditorFromFrame();
+        renderLibraryList();
+        renderObjectInspector();
+        renderAll();
+        const modeLabel = selectedType === "code-only" ? "Code Only" : "Animation + Code";
+        setStatus(`Created Untitled-${nextNum}.tl (${modeLabel})`);
+      });
     } else if (action === "load-tl") {
       const inp = document.getElementById("projectFileInput");
       if (inp) {
@@ -947,7 +1366,16 @@
         inp.value = "";
         inp.click();
       }
-    } else if (action === "save-tl" || action === "save-tl-file") {
+    } else if (
+      action === "save-tl" ||
+      action === "save-tl-file" ||
+      action === "save-json" ||
+      action === "export-gif" ||
+      action === "export-webm" ||
+      action === "export-html" ||
+      action === "export-spritesheet" ||
+      action === "export-seq"
+    ) {
       saveCurrentDocToTlFile();
     } else if (action === "undo") {
       if (doc.undoStack.length > 1) {
@@ -956,7 +1384,10 @@
         const prevSnap = doc.undoStack[doc.undoStack.length - 1];
         applySnapshot(doc, prevSnap);
         syncInputsFromDoc();
+        syncProjectModeUI();
         syncCodeTweenEditorFromFrame();
+        renderLibraryList();
+        renderObjectInspector();
         renderAll();
         setStatus("Undo");
       }
@@ -966,7 +1397,10 @@
         doc.undoStack.push(snapshotState(doc));
         applySnapshot(doc, nextSnap);
         syncInputsFromDoc();
+        syncProjectModeUI();
         syncCodeTweenEditorFromFrame();
+        renderLibraryList();
+        renderObjectInspector();
         renderAll();
         setStatus("Redo");
       }
@@ -989,12 +1423,7 @@
       const target = objs.find((o) => o.id === appState.selectedObjectId) || objs[0];
       if (target) {
         doc.library.push(cloneObject(target));
-        const listEl = document.getElementById("libraryList");
-        if (listEl) {
-          const li = document.createElement("li");
-          li.textContent = `${target.name} (${target.type})`;
-          listEl.appendChild(li);
-        }
+        renderLibraryList();
         setStatus(`Added "${target.name}" to Library`);
       }
     } else if (action === "export-png") {
@@ -1004,20 +1433,11 @@
       const url = canvas.toDataURL("image/png");
       const a = document.createElement("a");
       a.href = url;
-      a.download = `${doc.title || "TweenLab"}_f${doc.currentFrame}.png`;
+      a.download = `${doc.title || "Tweenlab"}_f${doc.currentFrame}.png`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
       setStatus(`Exported ${a.download}`);
-    } else if (
-      action === "export-gif" ||
-      action === "export-webm" ||
-      action === "export-html" ||
-      action === "export-spritesheet" ||
-      action === "export-seq"
-    ) {
-      saveCurrentDocToTlFile();
-      logOutput(`Exported .tl project stream for ${action}`);
     } else if (action === "insert-keyframe") {
       const layer = getActiveLayer(doc);
       const fr = getCurrentFrame(layer, doc.currentFrame, doc);
@@ -1055,7 +1475,12 @@
       doc.endFrame = Math.min(300, doc.endFrame + 1);
       doc.layers.forEach((layer) => {
         layer.frames.push(
-          createFrame(layer.frames.length + 1, { isKeyframe: false, tween: false, objects: [], codeTweenSource: "" })
+          createFrame(layer.frames.length + 1, {
+            isKeyframe: false,
+            tween: false,
+            objects: [],
+            codeTweenSource: ""
+          })
         );
       });
       syncInputsFromDoc();
@@ -1087,7 +1512,7 @@
         setStatus(`Motion Tween ${targetFrame.tween ? "ON" : "OFF"} from frame ${keyIdx + 1}`);
       }
     } else if (action === "about-tweenlab") {
-      alert(`TweenLab ${APP_VERSION} by TearDropGaming\nAnimation & CodeTween 1 Studio.`);
+      alert(`Tweenlab ${APP_VERSION} by TearDropGaming\nAnimation & CodeTween 1 Studio.`);
     }
   }
 
@@ -1111,7 +1536,9 @@
     document.querySelectorAll(".insp-tab").forEach((tab) => {
       tab.addEventListener("click", () => {
         const targetPanel = tab.getAttribute("data-panel");
-        document.querySelectorAll(".insp-tab").forEach((t) => t.classList.toggle("active", t === tab));
+        document
+          .querySelectorAll(".insp-tab")
+          .forEach((t) => t.classList.toggle("active", t === tab));
         document.querySelectorAll(".insp-content").forEach((p) => {
           p.classList.toggle("active", p.id === `panel-${targetPanel}`);
         });
@@ -1121,17 +1548,22 @@
     document.querySelectorAll(".sub-tab").forEach((tab) => {
       tab.addEventListener("click", () => {
         const targetSub = tab.getAttribute("data-sub");
-        document.querySelectorAll(".sub-tab").forEach((t) => t.classList.toggle("active", t === tab));
+        document
+          .querySelectorAll(".sub-tab")
+          .forEach((t) => t.classList.toggle("active", t === tab));
         document.querySelectorAll(".sub-panel").forEach((p) => {
           p.classList.toggle("active", p.id === `sub-${targetSub}`);
         });
+        if (targetSub === "object") renderObjectInspector();
       });
     });
 
     document.querySelectorAll(".tl-tab").forEach((tab) => {
       tab.addEventListener("click", () => {
         const targetTl = tab.getAttribute("data-tlpanel");
-        document.querySelectorAll(".tl-tab").forEach((t) => t.classList.toggle("active", t === tab));
+        document
+          .querySelectorAll(".tl-tab")
+          .forEach((t) => t.classList.toggle("active", t === tab));
         document.querySelectorAll(".timeline-body").forEach((b) => {
           b.classList.toggle("active", b.id === `tl-${targetTl}`);
         });
@@ -1256,7 +1688,12 @@
         doc.layers.forEach((layer) => {
           while (layer.frames.length < nextEnd) {
             layer.frames.push(
-              createFrame(layer.frames.length + 1, { isKeyframe: false, tween: false, objects: [], codeTweenSource: "" })
+              createFrame(layer.frames.length + 1, {
+                isKeyframe: false,
+                tween: false,
+                objects: [],
+                codeTweenSource: ""
+              })
             );
           }
           if (layer.frames.length > nextEnd) {
@@ -1307,6 +1744,7 @@
         if (doc) {
           doc.currentFrame = 1;
           syncCodeTweenEditorFromFrame();
+          renderObjectInspector();
           renderAll();
         }
       });
@@ -1317,6 +1755,7 @@
         if (doc) {
           doc.currentFrame = clamp(doc.currentFrame - 1, 1, doc.endFrame);
           syncCodeTweenEditorFromFrame();
+          renderObjectInspector();
           renderAll();
         }
       });
@@ -1333,6 +1772,7 @@
         if (doc) {
           doc.currentFrame = clamp(doc.currentFrame + 1, 1, doc.endFrame);
           syncCodeTweenEditorFromFrame();
+          renderObjectInspector();
           renderAll();
         }
       });
@@ -1345,6 +1785,63 @@
     }
     if (addTabBtn) addTabBtn.addEventListener("click", () => handleAction("new-doc"));
 
+    const importImgBtn = document.getElementById("btnImportImg");
+    const imgFileInput = document.getElementById("imgFileInput");
+    if (importImgBtn && imgFileInput) {
+      importImgBtn.addEventListener("click", () => {
+        imgFileInput.value = "";
+        imgFileInput.click();
+      });
+      imgFileInput.addEventListener("change", (e) => {
+        const file = e.target.files && e.target.files[0];
+        const doc = getDoc();
+        const layer = getActiveLayer(doc);
+        if (!file || !doc || !layer || layer.locked) return;
+
+        const reader = new FileReader();
+        reader.onload = () => {
+          const src = String(reader.result || "");
+          if (!src) return;
+          const img = new Image();
+          img.onload = () => {
+            imageCache.set(src, img);
+            const maxDim = 220;
+            const natW = img.naturalWidth || 120;
+            const natH = img.naturalHeight || 90;
+            const ratio = Math.min(1, maxDim / Math.max(natW, natH));
+            const w = Math.max(16, Math.round(natW * ratio));
+            const h = Math.max(16, Math.round(natH * ratio));
+
+            const libItem = cloneObject({
+              name: file.name.replace(/\.[^.]+$/, ""),
+              type: "image",
+              x: doc.width / 2,
+              y: doc.height / 2,
+              w,
+              h,
+              src
+            });
+            doc.library.push(libItem);
+            renderLibraryList();
+
+            const fr = ensureEditableFrameObjects(layer, doc.currentFrame, doc);
+            if (fr) {
+              const stageObj = cloneObject(libItem);
+              fr.objects.push(stageObj);
+              appState.selectedObjectId = stageObj.id;
+              pushUndoSnapshot(doc);
+              renderObjectInspector();
+              renderAll();
+              logOutput(`Imported image "${file.name}"`);
+              setStatus(`Imported ${file.name}`);
+            }
+          };
+          img.src = src;
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
     const projectFileInput = document.getElementById("projectFileInput");
     if (projectFileInput) {
       projectFileInput.addEventListener("change", async (e) => {
@@ -1353,8 +1850,12 @@
         const text = await file.text();
         const loaded = parseTlToDoc(text, file.name);
         appState.docs[appState.activeDocIndex] = loaded;
+        appState.selectedObjectId = null;
         syncInputsFromDoc();
+        syncProjectModeUI();
         syncCodeTweenEditorFromFrame();
+        renderLibraryList();
+        renderObjectInspector();
         renderAll();
         logOutput(`Loaded ${file.name}`);
         setStatus(`Loaded ${file.name}`);
@@ -1384,15 +1885,33 @@
         const pt = getCanvasPoint(evt);
 
         if (appState.tool === "select" || appState.tool === "transform") {
+          const selectedObj = fr.objects.find((o) => o.id === appState.selectedObjectId);
+          const handleKey = selectedObj ? hitTestResizeHandle(pt, selectedObj) : null;
+
+          if (handleKey && selectedObj) {
+            const box = getObjectBoxSize(selectedObj);
+            appState.resizeState = {
+              objId: selectedObj.id,
+              handle: handleKey,
+              startX: pt.x,
+              startY: pt.y,
+              origW: box.w * Math.abs(selectedObj.scaleX || 1),
+              origH: box.h * Math.abs(selectedObj.scaleY || 1)
+            };
+            return;
+          }
+
           const hit = [...fr.objects].reverse().find((o) => {
-            const halfW = Math.max(20, (Math.abs(o.w || (o.radius || 25) * 2) * Math.abs(o.scaleX || 1)) / 2);
-            const halfH = Math.max(20, (Math.abs(o.h || (o.radius || 25) * 2) * Math.abs(o.scaleY || 1)) / 2);
+            const box = getObjectBoxSize(o);
+            const halfW = Math.max(16, (box.w * Math.abs(o.scaleX || 1)) / 2);
+            const halfH = Math.max(16, (box.h * Math.abs(o.scaleY || 1)) / 2);
             return Math.abs(pt.x - o.x) <= halfW && Math.abs(pt.y - o.y) <= halfH;
           });
           appState.selectedObjectId = hit ? hit.id : null;
           if (hit) {
             appState.dragOffset = { objId: hit.id, dx: pt.x - hit.x, dy: pt.y - hit.y };
           }
+          renderObjectInspector();
           renderStage();
           return;
         }
@@ -1402,18 +1921,23 @@
           type: appState.tool,
           x: pt.x,
           y: pt.y,
-          w: 4,
-          h: 4,
-          radius: 4,
+          w: 0,
+          h: 0,
+          radius: 0,
           alpha: appState.toolOpacity,
           fill: appState.fillColor,
           stroke: appState.strokeColor,
           strokeWidth: appState.strokeSize,
           fontSize: appState.fontSize,
-          text: appState.tool === "text" ? "TweenLab" : "",
+          text: appState.tool === "text" ? "Tweenlab" : "",
           points: appState.tool === "brush" || appState.tool === "pencil" ? [pt] : []
         });
-        appState.drawingObj = { startX: pt.x, startY: pt.y, obj: newObj };
+        appState.drawingObj = {
+          startX: pt.x,
+          startY: pt.y,
+          moved: false,
+          obj: newObj
+        };
       });
 
       window.addEventListener("mousemove", (evt) => {
@@ -1425,11 +1949,35 @@
 
         const pt = getCanvasPoint(evt);
 
+        if (appState.resizeState) {
+          const rs = appState.resizeState;
+          const target = fr.objects.find((o) => o.id === rs.objId);
+          if (target) {
+            const dx = pt.x - rs.startX;
+            const dy = pt.y - rs.startY;
+            const signX = rs.handle.includes("w") ? -1 : 1;
+            const signY = rs.handle.includes("n") ? -1 : 1;
+            const nextW = Math.max(12, rs.origW + dx * signX * 2);
+            const nextH = Math.max(12, rs.origH + dy * signY * 2);
+            target.scaleX = 1;
+            target.scaleY = 1;
+            target.w = nextW;
+            target.h = nextH;
+            if (target.type === "oval") {
+              target.radius = Math.max(6, Math.min(nextW, nextH) / 2);
+            }
+            renderObjectInspector();
+            renderStage();
+          }
+          return;
+        }
+
         if (appState.dragOffset) {
           const target = fr.objects.find((o) => o.id === appState.dragOffset.objId);
           if (target) {
             target.x = pt.x - appState.dragOffset.dx;
             target.y = pt.y - appState.dragOffset.dy;
+            renderObjectInspector();
             renderStage();
           }
           return;
@@ -1437,6 +1985,9 @@
 
         if (appState.drawingObj) {
           const { startX, startY, obj } = appState.drawingObj;
+          if (Math.hypot(pt.x - startX, pt.y - startY) > 3) {
+            appState.drawingObj.moved = true;
+          }
           if (obj.type === "brush" || obj.type === "pencil") {
             obj.points.push(pt);
           } else if (obj.type === "oval") {
@@ -1463,6 +2014,12 @@
         const layer = getActiveLayer(doc);
         const fr = getCurrentFrame(layer, doc ? doc.currentFrame : 1, doc);
 
+        if (appState.resizeState && doc) {
+          pushUndoSnapshot(doc);
+          appState.resizeState = null;
+          renderTimelineAndTabs();
+        }
+
         if (appState.dragOffset && doc) {
           pushUndoSnapshot(doc);
           appState.dragOffset = null;
@@ -1470,12 +2027,47 @@
         }
 
         if (appState.drawingObj && doc && fr) {
-          fr.isKeyframe = true;
-          fr.objects.push(cloneObject(appState.drawingObj.obj));
-          appState.selectedObjectId = appState.drawingObj.obj.id;
+          const { startX, startY, moved, obj } = appState.drawingObj;
+          if (
+            !moved &&
+            (obj.type === "rect" ||
+              obj.type === "oval" ||
+              obj.type === "line" ||
+              obj.type === "text")
+          ) {
+            obj.x = startX;
+            obj.y = startY;
+            if (obj.type === "oval") {
+              obj.radius = 30;
+              obj.w = 60;
+              obj.h = 60;
+            } else if (obj.type === "line") {
+              obj.w = 80;
+              obj.h = 0;
+            } else if (obj.type === "text") {
+              obj.w = Math.max(60, obj.text.length * (obj.fontSize * 0.55));
+              obj.h = obj.fontSize;
+            } else {
+              obj.w = 70;
+              obj.h = 70;
+            }
+          }
+
+          const hasContent =
+            (obj.type !== "brush" && obj.type !== "pencil") ||
+            (obj.points && obj.points.length > 1);
+
+          if (hasContent) {
+            fr.isKeyframe = true;
+            fr.objects.push(cloneObject(obj));
+            appState.selectedObjectId = obj.id;
+            pushUndoSnapshot(doc);
+            renderObjectInspector();
+            renderAll();
+          } else {
+            renderStage();
+          }
           appState.drawingObj = null;
-          pushUndoSnapshot(doc);
-          renderAll();
         }
       });
     }
@@ -1496,6 +2088,7 @@
           appState.isPlaying = false;
         }
         syncCodeTweenEditorFromFrame();
+        renderObjectInspector();
         renderAll();
       }
     }
@@ -1503,11 +2096,15 @@
   }
 
   document.addEventListener("DOMContentLoaded", () => {
-    appState.docs = [createDocument("Untitled-1")];
+    appState.docs = [createDocument("Untitled-1", "animation-code")];
     appState.activeDocIndex = 0;
     setupOutputScriptUI();
+    setupProCodeWorkspace();
     syncInputsFromDoc();
+    syncProjectModeUI();
     syncCodeTweenEditorFromFrame();
+    renderLibraryList();
+    renderObjectInspector();
     bindEvents();
     renderAll();
     setStatus(`Ready • ${APP_VERSION}`);
