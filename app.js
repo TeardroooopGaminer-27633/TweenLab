@@ -1,4 +1,4 @@
-// TweenLab v2.0.4 — Wired to index.html Studio Controls, Symbols, GIF Export & CodeTween 1
+// TweenLab v2.0.4 — Full Studio Engine, Image Placement, Symbols, GIF Export & CodeTween 1
 
 const DEFAULT_FPS = 24;
 const DEFAULT_WIDTH = 800;
@@ -54,7 +54,7 @@ function createProjectData(projectType = "animation") {
     app: "TweenLab",
     version: "2.0.4",
     author: "TearDropGaming",
-    projectType: isCode ? "codetween1" : "animation", // "animation" | "codetween1"
+    projectType: isCode ? "codetween1" : "animation",
     title: isCode ? "CodeTween1-Untitled" : "Untitled-1",
     sceneName: "Scene 1",
     fps: DEFAULT_FPS,
@@ -104,12 +104,13 @@ class TweenLabStudio {
   constructor(canvasId = "stageCanvas") {
     this.canvas = document.getElementById(canvasId) || document.querySelector("canvas");
     this.ctx = this.canvas ? this.canvas.getContext("2d") : null;
+    this._imageCache = {};
 
     this.docs = [createProjectData("animation")];
     this.activeDocIndex = 0;
 
     this.selectedObject = null;
-    this.dragMode = null; // null | "move" | "resize-tl" | "resize-tr" | "resize-bl" | "resize-br" | "draw" | "pan"
+    this.dragMode = null;
     this.dragOffsetX = 0;
     this.dragOffsetY = 0;
     this.dragStartObj = null;
@@ -469,7 +470,7 @@ class TweenLabStudio {
     this.log(`Inserted preset "${preset}".`);
   }
 
-  // --- Symbols & Library ---
+  // --- Symbols & Images in Library ---
   convertSelectedToSymbol() {
     const sourceObj = this.selectedObject || this.getCurrentObjects()[0];
     if (!sourceObj) {
@@ -522,6 +523,46 @@ class TweenLabStudio {
     this.log(`Placed symbol "${entry.name}" on frame ${this.project.currentFrame}.`);
   }
 
+  placeImageOnStage(itemIdOrName) {
+    const layer = this.getActiveLayer();
+    if (!layer || layer.locked) return;
+
+    const entry = this.project.library.find(
+      (item) => (item.id === itemIdOrName || item.name === itemIdOrName) && item.type === "image"
+    );
+    if (!entry || !entry.src) return;
+
+    const objs = this.getCurrentObjects();
+    const offset = (objs.length % 6) * 18;
+    const baseW = Math.min(240, entry.naturalWidth || 120);
+    const baseH =
+      entry.naturalWidth && entry.naturalHeight
+        ? Math.round((baseW * entry.naturalHeight) / entry.naturalWidth)
+        : 90;
+
+    const placed = {
+      id: `img_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+      name: entry.name,
+      type: "image",
+      src: entry.src,
+      x: Math.round(120 + offset),
+      y: Math.round(120 + offset),
+      width: baseW,
+      height: Math.max(20, baseH),
+      scaleX: 1,
+      scaleY: 1,
+      rotation: 0,
+      alpha: this.project.toolAlpha ?? 1,
+    };
+
+    objs.push(placed);
+    this.selectedObject = placed;
+    this.pushUndoState();
+    this.syncInspectorUI();
+    this.render();
+    this.log(`Placed image "${entry.name}" on frame ${this.project.currentFrame}.`);
+  }
+
   syncLibraryUI() {
     const list = document.getElementById("libraryList");
     if (!list) return;
@@ -529,11 +570,19 @@ class TweenLabStudio {
 
     for (const item of this.project.library) {
       const li = document.createElement("li");
-      li.textContent = item.type === "symbol" ? `★ ${item.name} (Click to Place)` : item.name;
-      li.style.cursor = "pointer";
-      li.style.padding = "4px 8px";
       if (item.type === "symbol") {
+        li.textContent = `★ ${item.name} (Click to Place)`;
+        li.style.cursor = "pointer";
+        li.style.padding = "4px 8px";
         li.addEventListener("click", () => this.placeSymbolOnStage(item.id));
+      } else if (item.type === "image") {
+        li.textContent = `🖼 ${item.name} (Click to Place)`;
+        li.style.cursor = "pointer";
+        li.style.padding = "4px 8px";
+        li.addEventListener("click", () => this.placeImageOnStage(item.id));
+      } else {
+        li.textContent = item.name;
+        li.style.padding = "4px 8px";
       }
       list.appendChild(li);
     }
@@ -1287,6 +1336,23 @@ class TweenLabStudio {
       ctx.textBaseline = "top";
       ctx.fillStyle = obj.fill || "#000000";
       ctx.fillText(obj.text || "Text", obj.x, obj.y);
+    } else if (obj.type === "image" && obj.src) {
+      const rw = Math.max(8, (obj.width ?? 120) * sx);
+      const rh = Math.max(8, (obj.height ?? 90) * sy);
+      let img = this._imageCache[obj.src];
+      if (!img) {
+        img = new Image();
+        img.src = obj.src;
+        img.onload = () => this.render();
+        this._imageCache[obj.src] = img;
+      }
+      ctx.translate(obj.x + rw / 2, obj.y + rh / 2);
+      if (rot) ctx.rotate(rot);
+      if (img.complete && img.naturalWidth > 0) {
+        ctx.drawImage(img, -rw / 2, -rh / 2, rw, rh);
+      } else {
+        ctx.strokeRect(-rw / 2, -rh / 2, rw, rh);
+      }
     } else {
       const rw = (obj.width ?? 60) * sx;
       const rh = (obj.height ?? 60) * sy;
@@ -1675,7 +1741,6 @@ setInterval(() => {
   bindAllControls() {
     this.ensureCodeTweenConsoleHelper();
 
-    // Keep 13 core tools on the left dock; move any extra tools onto the top menu bar
     const toolsDock = document.getElementById("leftToolsDock") || document.querySelector(".tools-dock");
     const menuBar = document.querySelector(".menu-bar");
     if (toolsDock && menuBar) {
@@ -1685,7 +1750,6 @@ setInterval(() => {
       });
     }
 
-    // Top bar & action buttons
     document.querySelectorAll("[data-action]").forEach((btn) => {
       const action = btn.getAttribute("data-action");
       btn.addEventListener("click", () => {
@@ -1763,11 +1827,9 @@ setInterval(() => {
       });
     });
 
-    // Add tab button
     const btnAddTab = document.getElementById("btnAddTab");
     if (btnAddTab) btnAddTab.addEventListener("click", () => this.openNewDocumentModal(true));
 
-    // File open & image import
     const projInput = document.getElementById("projectFileInput");
     if (projInput) {
       projInput.addEventListener("change", () => {
@@ -1799,21 +1861,36 @@ setInterval(() => {
       imgInput.addEventListener("change", () => {
         const file = imgInput.files?.[0];
         if (!file) return;
-        this.project.library.push({ name: file.name, type: "image" });
-        this.syncLibraryUI();
-        this.log(`Imported "${file.name}" into Library.`);
+        const reader = new FileReader();
+        reader.onload = () => {
+          const dataUrl = String(reader.result || "");
+          const probe = new Image();
+          probe.onload = () => {
+            const entry = {
+              id: `imglib_${Date.now()}`,
+              name: file.name,
+              type: "image",
+              src: dataUrl,
+              naturalWidth: probe.naturalWidth,
+              naturalHeight: probe.naturalHeight,
+            };
+            this.project.library.push(entry);
+            this.syncLibraryUI();
+            this.placeImageOnStage(entry.id);
+          };
+          probe.src = dataUrl;
+        };
+        reader.readAsDataURL(file);
         imgInput.value = "";
       });
     }
 
-    // Tool buttons (works even if any overflowed into .menu-bar)
     document.querySelectorAll(".tool-btn[data-tool]").forEach((btn) => {
       btn.addEventListener("click", () => {
         this.setTool(btn.getAttribute("data-tool"));
       });
     });
 
-    // Swatches & swap
     const strokeCol = document.getElementById("strokeColor");
     const fillCol = document.getElementById("fillColor");
     const swapBtn = document.getElementById("btnSwapColors");
@@ -1828,7 +1905,6 @@ setInterval(() => {
       });
     }
 
-    // Zoom controls
     const btnCenter = document.getElementById("btnCenterStage");
     const zoomSel = document.getElementById("zoomSelect");
     if (btnCenter) {
@@ -1841,7 +1917,6 @@ setInterval(() => {
       zoomSel.addEventListener("change", () => this.setZoom(Number(zoomSel.value)));
     }
 
-    // Inspector tabs & sub-tabs
     document.querySelectorAll(".insp-tab[data-panel]").forEach((tab) => {
       tab.addEventListener("click", () => {
         const panel = tab.getAttribute("data-panel");
@@ -1862,7 +1937,6 @@ setInterval(() => {
       });
     });
 
-    // Document & Tool settings inputs
     const docW = document.getElementById("docWidth");
     const docH = document.getElementById("docHeight");
     const stageBg = document.getElementById("stageBgColor");
@@ -1926,12 +2000,10 @@ setInterval(() => {
       });
     }
 
-    // Presets
     document.querySelectorAll("[data-preset]").forEach((btn) => {
       btn.addEventListener("click", () => this.addPresetShape(btn.getAttribute("data-preset")));
     });
 
-    // Bottom tabs (Timeline / Output)
     document.querySelectorAll(".tl-tab[data-tlpanel]").forEach((tab) => {
       tab.addEventListener("click", () => {
         const panel = tab.getAttribute("data-tlpanel");
@@ -1942,7 +2014,6 @@ setInterval(() => {
       });
     });
 
-    // Timeline transport & layer buttons
     const onEl = (id, fn) => {
       const el = document.getElementById(id);
       if (el) el.addEventListener("click", fn);
@@ -1970,7 +2041,6 @@ setInterval(() => {
       });
     }
 
-    // Keyboard shortcuts (Ctrl+S saves without Shift; Alt+Shift+G exports GIF)
     window.addEventListener("keydown", (e) => {
       if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "s") {
