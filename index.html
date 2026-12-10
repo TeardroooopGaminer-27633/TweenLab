@@ -6,7 +6,7 @@
   <title>TweenLab — Web Animation Studio</title>
   <link rel="stylesheet" href="main.css" />
   <link rel="manifest" href="manifest.json" />
-<meta name="theme-color" content="#000070" />
+  <meta name="theme-color" content="#000070" />
   <style>
     .app-shell {
       height: 100vh;
@@ -121,6 +121,8 @@
         <button class="menu-btn" data-action="free-transform">Free Transform</button>
         <button class="menu-btn" data-action="toggle-grid">Grid</button>
         <button class="menu-btn" data-action="play-pause">Play</button>
+        <button class="menu-btn" data-action="convert-symbol" title="Convert Selected Object to Symbol">To Symbol</button>
+        <button class="menu-btn" data-action="export-gif" title="Export Animated GIF">GIF</button>
         <button class="menu-btn" data-action="about-tweenlab">About</button>
       </nav>
 
@@ -135,8 +137,8 @@
 
     <!-- Main Workspace -->
     <div class="workspace">
-      <!-- Left Tools Dock -->
-      <aside class="tools-dock">
+      <!-- Left Tools Dock (13 Core Tools) -->
+      <aside class="tools-dock" id="leftToolsDock">
         <button class="tool-btn active" data-tool="select" title="Select / Free Transform (V)">↖</button>
         <button class="tool-btn" data-tool="transform" title="Free Transform (Q)">⤢</button>
         <button class="tool-btn" data-tool="brush" title="Brush (B)">🖌</button>
@@ -205,6 +207,7 @@
               <div class="prop-group-title">▾ Publish Settings</div>
               <div class="btn-grid">
                 <button class="prop-btn" data-action="export-png">PNG</button>
+                <button class="prop-btn" data-action="export-gif">GIF</button>
                 <button class="prop-btn" data-action="export-webm">Video</button>
                 <button class="prop-btn" data-action="save-json">JSON</button>
                 <button class="prop-btn" data-action="export-html">HTML</button>
@@ -267,6 +270,7 @@
           </div>
 
           <div class="sub-panel" id="sub-object">
+            <button class="prop-btn" data-action="convert-symbol" title="Convert Selected Object to Symbol">Convert to Symbol</button>
             <div id="objectInspectorBody">
               <p class="muted">Select an object with Free Transform (V or Q) to resize or rotate.</p>
             </div>
@@ -340,6 +344,17 @@
   <input type="file" id="projectFileInput" accept=".tl,.json,application/json,text/json" hidden />
   <input type="file" id="imgFileInput" accept="image/*" hidden />
 
+  <script>
+    // Keep at most 13 tools in the left dock; move any extra .tool-btn elements to the top menu bar
+    document.addEventListener("DOMContentLoaded", () => {
+      const dock = document.getElementById("leftToolsDock");
+      const menuBar = document.querySelector(".menu-bar");
+      if (dock && menuBar) {
+        const btns = Array.from(dock.querySelectorAll(".tool-btn"));
+        btns.slice(13).forEach((extra) => menuBar.appendChild(extra));
+      }
+    });
+  </script>
   <script src="app.js"></script>
 </body>
 </html>
