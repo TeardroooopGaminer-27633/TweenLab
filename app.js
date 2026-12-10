@@ -1,4 +1,4 @@
-// TweenLab v2.0.4 — Full Studio Engine, Drag/Free Transform, Project Type Modal & CodeTween 1
+// TweenLab v2.0.4 — Wired to index.html Studio Controls, Project Type Modal & CodeTween 1
 
 const DEFAULT_FPS = 24;
 const DEFAULT_WIDTH = 800;
@@ -16,10 +16,22 @@ const EASE_FUNCTIONS = {
   },
 };
 
-function createEmptyProject(projectType = "animation") {
-  const isCode = projectType === "codetween1";
+function createLayerFrames(totalFrames, initialObj = null) {
+  const frames = {};
+  for (let f = 1; f <= totalFrames; f++) {
+    frames[f] = {
+      isKeyframe: f === 1,
+      objects: initialObj && f === 1 ? [JSON.parse(JSON.stringify(initialObj))] : [],
+    };
+  }
+  return frames;
+}
 
-  const initialObj = isCode
+function createProjectData(projectType = "animation") {
+  const isCode = projectType === "codetween1";
+  const totalFrames = 48;
+
+  const starterObj = isCode
     ? null
     : {
         id: "obj_1",
@@ -33,18 +45,10 @@ function createEmptyProject(projectType = "animation") {
         scaleY: 1,
         rotation: 0,
         alpha: 1,
-        fill: "#00A8FF",
-        stroke: "#111111",
-        lineWidth: 2,
+        fill: "#00ff00",
+        stroke: "#000000",
+        lineWidth: 4,
       };
-
-  const frames = {};
-  for (let f = 1; f <= 48; f++) {
-    frames[f] = {
-      isKeyframe: f === 1,
-      objects: initialObj && f === 1 ? [JSON.parse(JSON.stringify(initialObj))] : [],
-    };
-  }
 
   return {
     app: "TweenLab",
@@ -56,61 +60,62 @@ function createEmptyProject(projectType = "animation") {
     fps: DEFAULT_FPS,
     width: DEFAULT_WIDTH,
     height: DEFAULT_HEIGHT,
-    stageColor: "#FFFFFF",
+    stageColor: "#ffffff",
     zoom: 1,
     showGrid: false,
+    showCamera: false,
     loop: true,
     onionSkin: false,
     currentFrame: 1,
-    totalFrames: 48,
+    totalFrames,
     isPlaying: false,
-    tool: "select", // "select" | "freeTransform" | "rect" | "circle" | "line" | "brush" | "pen" | "eraser" | "fill" | "eyedropper" | "hand" | "zoom" | "text"
-    fillColor: "#00A8FF",
-    strokeColor: "#111111",
-    strokeWidth: 2,
+    tool: "select",
+    strokeColor: "#000000",
+    fillColor: "#00ff00",
+    strokeSize: 4,
+    toolAlpha: 1,
+    fontSize: 28,
     codeTweenSource: [
-      `// CodeTween 1 — ActionScript 2.0 inspired, made readable`,
+      `// CodeTween 1 — ActionScript 2.0 inspired, easy to understand`,
       `fps(24)`,
       `stageSize(800, 500)`,
-      `createCircle("ball", 160, 220, 32, "#00FF00")`,
-      `createBox("block", 120, 110, 90, 70, "#00A8FF")`,
+      `createCircle("ball", 160, 220, 32, "#00ff00")`,
+      `createBox("block", 120, 110, 90, 70, "#00a8ff")`,
       `moveTo("ball", frame=24, x=560, y=220, ease="easeInOutQuad")`,
       `scaleTo("ball", frame=36, sx=1.35, sy=0.75, ease="easeOutBack")`,
       `rotateTo("block", frame=36, angle=90, ease="easeInOutQuad")`,
-      `fadeTo("ball", frame=48, alpha=0.75, ease="linear")`,
+      `fadeTo("ball", frame=48, alpha=0.7, ease="linear")`,
     ].join("\n"),
     layers: [
       {
         name: "Layer 1",
         visible: true,
         locked: false,
-        frames,
+        frames: createLayerFrames(totalFrames, starterObj),
         tweens: [],
       },
     ],
+    activeLayerIndex: 0,
     library: [],
   };
 }
 
 class TweenLabStudio {
-  constructor(options = {}) {
-    this.canvas =
-      typeof options.canvasId === "string"
-        ? document.getElementById(options.canvasId)
-        : options.canvas ||
-          document.getElementById("stageCanvas") ||
-          document.querySelector("canvas");
-
+  constructor(canvasId = "stageCanvas") {
+    this.canvas = document.getElementById(canvasId) || document.querySelector("canvas");
     this.ctx = this.canvas ? this.canvas.getContext("2d") : null;
-    this.project = createEmptyProject("animation");
+
+    this.docs = [createProjectData("animation")];
+    this.activeDocIndex = 0;
 
     this.selectedObject = null;
-    this.dragMode = null; // null | "move" | "resize-tl" | "resize-tr" | "resize-bl" | "resize-br" | "draw"
+    this.dragMode = null; // null | "move" | "resize-tl" | "resize-tr" | "resize-bl" | "resize-br" | "draw" | "pan"
     this.dragOffsetX = 0;
     this.dragOffsetY = 0;
     this.dragStartObj = null;
     this.dragStartBounds = null;
     this.activeDrawShape = null;
+    this.panStart = null;
 
     this.undoStack = [];
     this.redoStack = [];
@@ -120,37 +125,42 @@ class TweenLabStudio {
     this._lastTick = 0;
     this._frameAccumulator = 0;
 
-    this.ensureCodeTweenEditor();
-    this.propagateFrameObjects(1, this.project.totalFrames);
-    this.log("TweenLab v2.0.4 studio ready.");
+    this.propagateFrames(1, this.project.totalFrames);
+    this.log("TweenLab v2.0.4 ready.");
     this.pushUndoState();
     this.bindStageEvents();
-    this.bindStudioUI();
+    this.bindAllControls();
     this.syncAllUI();
     this.render();
   }
 
-  log(msg) {
-    const line = `[Frame ${this.project.currentFrame}] ${msg}`;
+  get project() {
+    return this.docs[this.activeDocIndex];
+  }
+
+  set project(val) {
+    this.docs[this.activeDocIndex] = val;
+  }
+
+  log(message) {
+    const line = `[Frame ${this.project.currentFrame}] ${message}`;
     this.logs.push(line);
     if (this.logs.length > 300) this.logs.shift();
-    const out =
-      document.getElementById("outputLog") ||
-      document.getElementById("outputPanel") ||
-      document.querySelector("[data-output]");
-    if (out) {
-      out.textContent = this.logs.join("\n");
-      out.scrollTop = out.scrollHeight;
+    const consoleEl = document.getElementById("outputConsole");
+    if (consoleEl) {
+      consoleEl.textContent = this.logs.join("\n");
+      consoleEl.scrollTop = consoleEl.scrollHeight;
     }
   }
 
-  promptProjectType(onSelect, allowCancel = true) {
-    const existing = document.getElementById("tweenlab-type-modal");
+  // --- Pre-Creation Project Type Modal ---
+  promptProjectType(onChoose, allowCancel = true) {
+    const existing = document.getElementById("tweenlab-project-modal");
     if (existing) existing.remove();
 
-    const overlay = document.createElement("div");
-    overlay.id = "tweenlab-type-modal";
-    Object.assign(overlay.style, {
+    const backdrop = document.createElement("div");
+    backdrop.id = "tweenlab-project-modal";
+    Object.assign(backdrop.style, {
       position: "fixed",
       inset: "0",
       background: "rgba(0, 0, 0, 0.75)",
@@ -161,54 +171,56 @@ class TweenLabStudio {
       fontFamily: "Segoe UI, Tahoma, sans-serif",
     });
 
-    const box = document.createElement("div");
-    Object.assign(box.style, {
-      width: "480px",
+    const card = document.createElement("div");
+    card.setAttribute("role", "dialog");
+    card.setAttribute("aria-modal", "true");
+    Object.assign(card.style, {
+      width: "470px",
       maxWidth: "92vw",
-      background: "#1c1d22",
+      background: "#1b1d22",
       color: "#f3f4f6",
-      border: "1px solid #3f434e",
+      border: "1px solid #3d424d",
       borderRadius: "6px",
       padding: "20px",
-      boxShadow: "0 16px 42px rgba(0,0,0,0.65)",
+      boxShadow: "0 16px 44px rgba(0, 0, 0, 0.65)",
     });
 
-    box.innerHTML = `
+    card.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-        <h3 style="margin:0;font-size:17px;color:#00ff00;">Choose Project Type</h3>
+        <h3 style="margin:0;font-size:17px;color:#00ff00;">New Project Type</h3>
         <span style="font-size:12px;color:#9ca3af;">TweenLab v2.0.4</span>
       </div>
       <p style="margin:0 0 16px;font-size:13px;color:#cbd5e1;line-height:1.45;">
-        Select how you want to build this project before creating it:
+        Choose a project type before creating your document:
       </p>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px;">
-        <button id="btnChooseAnimation" type="button" style="
+        <button id="pickAnimType" type="button" style="
           text-align:left;padding:14px;border-radius:5px;cursor:pointer;
-          background:#262830;border:1px solid #484d59;color:#fff;">
+          background:#252830;border:1px solid #484e5c;color:#fff;">
           <div style="font-weight:700;font-size:14px;color:#00a8ff;margin-bottom:6px;">
             TweenLab Animation
           </div>
           <div style="font-size:12px;color:#cbd5e1;line-height:1.4;">
-            24 FPS timeline, keyframes, tweens, layers, Select &amp; Free Transform on stage.
+            Timeline, keyframes, tweens, layers, Select &amp; Free Transform on stage.
           </div>
         </button>
-        <button id="btnChooseCodeTween1" type="button" style="
+        <button id="pickCodeTween1Type" type="button" style="
           text-align:left;padding:14px;border-radius:5px;cursor:pointer;
-          background:#262830;border:1px solid #484d59;color:#fff;">
+          background:#252830;border:1px solid #484e5c;color:#fff;">
           <div style="font-weight:700;font-size:14px;color:#00ff00;margin-bottom:6px;">
             CodeTween 1
           </div>
           <div style="font-size:12px;color:#cbd5e1;line-height:1.4;">
-            ActionScript 2.0–inspired, human-readable commands for spawns, moves, scales &amp; fades.
+            ActionScript 2.0–inspired, readable script mode for spawns &amp; tweens.
           </div>
         </button>
       </div>
       <div style="display:flex;justify-content:flex-end;">
         ${
           allowCancel
-            ? `<button id="btnCancelProjectType" type="button" style="
+            ? `<button id="cancelTypePicker" type="button" style="
                 padding:6px 14px;border-radius:4px;cursor:pointer;
-                background:#2f323b;border:1px solid #484d59;color:#e5e7eb;font-size:12px;">
+                background:#2d313a;border:1px solid #484e5c;color:#e5e7eb;font-size:12px;">
                 Cancel
               </button>`
             : ""
@@ -216,59 +228,63 @@ class TweenLabStudio {
       </div>
     `;
 
-    overlay.appendChild(box);
-    document.body.appendChild(overlay);
+    backdrop.appendChild(card);
+    document.body.appendChild(backdrop);
 
-    const close = () => overlay.remove();
+    const close = () => backdrop.remove();
 
-    box.querySelector("#btnChooseAnimation").addEventListener("click", () => {
+    card.querySelector("#pickAnimType").addEventListener("click", () => {
       close();
-      if (typeof onSelect === "function") onSelect("animation");
+      if (typeof onChoose === "function") onChoose("animation");
     });
 
-    box.querySelector("#btnChooseCodeTween1").addEventListener("click", () => {
+    card.querySelector("#pickCodeTween1Type").addEventListener("click", () => {
       close();
-      if (typeof onSelect === "function") onSelect("codetween1");
+      if (typeof onChoose === "function") onChoose("codetween1");
     });
 
-    const cancelBtn = box.querySelector("#btnCancelProjectType");
+    const cancelBtn = card.querySelector("#cancelTypePicker");
     if (cancelBtn) cancelBtn.addEventListener("click", close);
 
     if (allowCancel) {
-      overlay.addEventListener("click", (e) => {
-        if (e.target === overlay) close();
+      backdrop.addEventListener("click", (e) => {
+        if (e.target === backdrop) close();
       });
     }
   }
 
-  createNewProject(projectType = "animation") {
+  createNewDocument(projectType = "animation") {
     this.stop();
-    this.project = createEmptyProject(projectType);
+    const doc = createProjectData(projectType);
+    this.docs.push(doc);
+    this.activeDocIndex = this.docs.length - 1;
     this.selectedObject = null;
     this.dragMode = null;
-    this.undoStack = [];
-    this.redoStack = [];
-    if (this.project.projectType === "animation") {
-      this.propagateFrameObjects(1, this.project.totalFrames);
+
+    if (doc.projectType === "animation") {
+      this.propagateFrames(1, doc.totalFrames);
     } else {
       this.evaluateCodeTween1();
     }
+
     this.pushUndoState();
     this.syncAllUI();
     this.render();
     this.log(
-      `Created ${
-        this.project.projectType === "codetween1" ? "CodeTween 1" : "TweenLab Animation"
-      } project.`
+      `Created ${doc.title} (${
+        doc.projectType === "codetween1" ? "CodeTween 1" : "TweenLab Animation"
+      }).`
     );
   }
 
-  openNewProjectWizard(allowCancel = true) {
-    this.promptProjectType((type) => this.createNewProject(type), allowCancel);
+  openNewDocumentModal(allowCancel = true) {
+    this.promptProjectType((type) => this.createNewDocument(type), allowCancel);
   }
 
+  // --- Layer, Frame & Object Helpers ---
   getActiveLayer() {
-    return this.project.layers[0];
+    const idx = this.project.activeLayerIndex || 0;
+    return this.project.layers[idx] || this.project.layers[0];
   }
 
   getFrameData(frameNum = this.project.currentFrame, layer = this.getActiveLayer()) {
@@ -284,52 +300,81 @@ class TweenLabStudio {
     return fd ? fd.objects : [];
   }
 
-  propagateFrameObjects(fromFrame, toFrame, layer = this.getActiveLayer()) {
-    if (!layer) return;
-    const sourceObj = layer.frames[fromFrame]?.objects?.[0];
-    if (!sourceObj) return;
+  propagateFrames(fromFrame, toFrame, layer = this.getActiveLayer()) {
+    if (!layer || this.project.projectType !== "animation") return;
+    const baseObjs = layer.frames[fromFrame]?.objects || [];
+    if (!baseObjs.length) return;
     for (let f = fromFrame + 1; f <= toFrame; f++) {
       const fd = this.getFrameData(f, layer);
       if (!fd.isKeyframe && fd.objects.length === 0) {
-        fd.objects.push(JSON.parse(JSON.stringify(sourceObj)));
+        fd.objects = baseObjs.map((o) => JSON.parse(JSON.stringify(o)));
       }
     }
+  }
+
+  addLayer() {
+    const idx = this.project.layers.length + 1;
+    this.project.layers.push({
+      name: `Layer ${idx}`,
+      visible: true,
+      locked: false,
+      frames: createLayerFrames(this.project.totalFrames, null),
+      tweens: [],
+    });
+    this.project.activeLayerIndex = this.project.layers.length - 1;
+    this.pushUndoState();
+    this.syncAllUI();
+    this.render();
+    this.log(`Added Layer ${idx}.`);
+  }
+
+  deleteLayer() {
+    if (this.project.layers.length <= 1) return;
+    const idx = this.project.activeLayerIndex || 0;
+    this.project.layers.splice(idx, 1);
+    this.project.activeLayerIndex = Math.max(0, idx - 1);
+    this.selectedObject = null;
+    this.pushUndoState();
+    this.syncAllUI();
+    this.render();
+    this.log("Deleted active layer.");
   }
 
   insertKeyframe(blank = false) {
     const layer = this.getActiveLayer();
     if (!layer) return;
     const f = this.project.currentFrame;
-    const prevObjs = !blank ? this.getCurrentObjects().map((o) => JSON.parse(JSON.stringify(o))) : [];
-    layer.frames[f] = { isKeyframe: true, objects: prevObjs };
-    this.selectedObject = layer.frames[f].objects[0] || null;
+    const objs = !blank ? this.getCurrentObjects().map((o) => JSON.parse(JSON.stringify(o))) : [];
+    layer.frames[f] = { isKeyframe: true, objects: objs };
+    this.selectedObject = objs[0] || null;
     this.pushUndoState();
     this.syncAllUI();
     this.render();
-    this.log(blank ? `Inserted blank keyframe at ${f}.` : `Inserted keyframe at ${f}.`);
+    this.log(blank ? `Blank keyframe at frame ${f}.` : `Keyframe at frame ${f}.`);
   }
 
-  addFrames(count = 1) {
-    const layer = this.getActiveLayer();
-    if (!layer) return;
+  insertFrames(count = 1) {
     this.project.totalFrames += count;
-    for (let f = 1; f <= this.project.totalFrames; f++) {
-      if (!layer.frames[f]) layer.frames[f] = { isKeyframe: false, objects: [] };
+    for (const layer of this.project.layers) {
+      for (let f = 1; f <= this.project.totalFrames; f++) {
+        if (!layer.frames[f]) layer.frames[f] = { isKeyframe: false, objects: [] };
+      }
     }
     this.pushUndoState();
     this.syncAllUI();
     this.render();
   }
 
-  removeFrame() {
+  removeFrames(count = 1) {
     if (this.project.totalFrames <= 1) return;
-    const layer = this.getActiveLayer();
-    const last = this.project.totalFrames;
-    if (layer && layer.frames[last]) delete layer.frames[last];
-    this.project.totalFrames -= 1;
-    if (this.project.currentFrame > this.project.totalFrames) {
-      this.project.currentFrame = this.project.totalFrames;
+    const nextTotal = Math.max(1, this.project.totalFrames - count);
+    for (const layer of this.project.layers) {
+      for (let f = nextTotal + 1; f <= this.project.totalFrames; f++) {
+        delete layer.frames[f];
+      }
     }
+    this.project.totalFrames = nextTotal;
+    if (this.project.currentFrame > nextTotal) this.project.currentFrame = nextTotal;
     this.pushUndoState();
     this.syncAllUI();
     this.render();
@@ -341,17 +386,18 @@ class TweenLabStudio {
     fd.objects = [];
     this.selectedObject = null;
     this.pushUndoState();
+    this.syncAllUI();
     this.render();
   }
 
-  addTweenBetweenKeyframes() {
+  toggleMotionTween() {
     const layer = this.getActiveLayer();
     if (!layer) return;
     const startF = this.project.currentFrame;
     const endF = Math.min(this.project.totalFrames, startF + 12);
     const startObjs = this.getFrameData(startF, layer)?.objects || [];
     if (!startObjs.length) {
-      this.log("Place an object on the current frame before adding a tween.");
+      this.log("Add or select an object on the current frame first to create a tween.");
       return;
     }
 
@@ -378,33 +424,72 @@ class TweenLabStudio {
       });
     }
 
-    layer.tweens.push({ startFrame: startF, endFrame: endF, ease: "linear" });
+    layer.tweens.push({ startFrame: startF, endFrame: endF });
     this.pushUndoState();
+    this.syncAllUI();
     this.render();
-    this.log(`Added motion tween from frame ${startF} to ${endF}.`);
+    this.log(`Tweened frames ${startF} → ${endF}.`);
   }
 
+  addPresetShape(preset) {
+    const layer = this.getActiveLayer();
+    if (!layer || layer.locked) return;
+    const objs = this.getCurrentObjects();
+    const cx = Math.round(this.project.width / 2);
+    const cy = Math.round(this.project.height / 2);
+
+    const shape = {
+      id: `obj_${Date.now()}`,
+      name: `${preset}_${objs.length + 1}`,
+      type: preset === "ball" || preset === "bubble" ? "circle" : "rect",
+      x: preset === "ball" || preset === "bubble" ? cx : cx - 40,
+      y: preset === "ball" || preset === "bubble" ? cy : cy - 30,
+      radius: preset === "bubble" ? 42 : 34,
+      width: 80,
+      height: 60,
+      scaleX: 1,
+      scaleY: 1,
+      rotation: 0,
+      alpha: preset === "bubble" ? 0.65 : this.project.toolAlpha ?? 1,
+      fill:
+        preset === "star"
+          ? "#ffd400"
+          : preset === "arrow"
+          ? "#00a8ff"
+          : this.project.fillColor || "#00ff00",
+      stroke: this.project.strokeColor || "#000000",
+      lineWidth: this.project.strokeSize || 4,
+    };
+
+    objs.push(shape);
+    this.selectedObject = shape;
+    this.pushUndoState();
+    this.syncAllUI();
+    this.render();
+    this.log(`Inserted preset "${preset}".`);
+  }
+
+  // --- Tools & Stage Math ---
   setTool(toolName) {
     this.project.tool = toolName;
+    document.querySelectorAll(".tool-btn[data-tool]").forEach((btn) => {
+      btn.classList.toggle("active", btn.getAttribute("data-tool") === toolName);
+    });
     if (this.canvas) {
-      this.canvas.style.cursor = this.canMoveObjects(toolName) ? "grab" : "crosshair";
+      if (toolName === "hand") this.canvas.style.cursor = "grab";
+      else if (this.canMoveObjects(toolName)) this.canvas.style.cursor = "default";
+      else this.canvas.style.cursor = "crosshair";
     }
     this.syncInspectorUI();
     this.render();
   }
 
   canMoveObjects(tool = this.project.tool) {
-    return (
-      tool === "select" ||
-      tool === "arrow" ||
-      tool === "freeTransform" ||
-      tool === "free-transform" ||
-      tool === "transform"
-    );
+    return tool === "select" || tool === "transform" || tool === "freeTransform";
   }
 
   isFreeTransform(tool = this.project.tool) {
-    return tool === "freeTransform" || tool === "free-transform" || tool === "transform";
+    return tool === "transform" || tool === "freeTransform";
   }
 
   setZoom(val) {
@@ -419,19 +504,21 @@ class TweenLabStudio {
     if (!this.canvas) return;
     this.canvas.width = this.project.width || DEFAULT_WIDTH;
     this.canvas.height = this.project.height || DEFAULT_HEIGHT;
-    this.canvas.style.transform = `scale(${this.project.zoom || 1})`;
-    this.canvas.style.transformOrigin = "top left";
+    const wrapper = document.getElementById("canvasWrapper");
+    if (wrapper) {
+      wrapper.style.transform = `scale(${this.project.zoom || 1})`;
+      wrapper.style.transformOrigin = "top center";
+    }
   }
 
   getStageMousePos(event) {
     if (!this.canvas) return { x: 0, y: 0 };
     const rect = this.canvas.getBoundingClientRect();
-    const zoom = this.project.zoom || 1;
     const scaleX = this.canvas.width / (rect.width || this.canvas.width);
     const scaleY = this.canvas.height / (rect.height || this.canvas.height);
     return {
-      x: ((event.clientX - rect.left) * scaleX) / zoom,
-      y: ((event.clientY - rect.top) * scaleY) / zoom,
+      x: (event.clientX - rect.left) * scaleX,
+      y: (event.clientY - rect.top) * scaleY,
     };
   }
 
@@ -448,11 +535,9 @@ class TweenLabStudio {
       const y1 = obj.y;
       const x2 = obj.x2 ?? obj.x + 80;
       const y2 = obj.y2 ?? obj.y;
-      const minX = Math.min(x1, x2);
-      const minY = Math.min(y1, y2);
       return {
-        x: minX,
-        y: minY,
+        x: Math.min(x1, x2),
+        y: Math.min(y1, y2),
         width: Math.max(8, Math.abs(x2 - x1)),
         height: Math.max(8, Math.abs(y2 - y1)),
       };
@@ -485,6 +570,7 @@ class TweenLabStudio {
     return mx >= b.x && mx <= b.x + b.width && my >= b.y && my <= b.y + b.height;
   }
 
+  // --- Stage Events ---
   bindStageEvents() {
     if (!this.canvas) return;
 
@@ -495,6 +581,19 @@ class TweenLabStudio {
 
       const objects = this.getCurrentObjects();
       const tool = this.project.tool;
+
+      if (tool === "hand") {
+        const area = this.canvas.closest(".stage-area");
+        this.dragMode = "pan";
+        this.panStart = {
+          clientX: e.clientX,
+          clientY: e.clientY,
+          scrollLeft: area ? area.scrollLeft : 0,
+          scrollTop: area ? area.scrollTop : 0,
+        };
+        this.canvas.style.cursor = "grabbing";
+        return;
+      }
 
       if (this.canMoveObjects(tool)) {
         if (this.selectedObject) {
@@ -545,31 +644,31 @@ class TweenLabStudio {
           scaleX: 1,
           scaleY: 1,
           rotation: 0,
-          alpha: 1,
-          fill: this.project.fillColor || "#00FF00",
-          stroke: this.project.strokeColor || "#111111",
-          lineWidth: this.project.strokeWidth || 2,
+          alpha: this.project.toolAlpha ?? 1,
+          fill: this.project.fillColor,
+          stroke: this.project.strokeColor,
+          lineWidth: this.project.strokeSize || 4,
         };
         objects.push(created);
         this.selectedObject = created;
         this.pushUndoState();
         this.syncInspectorUI();
         this.render();
-      } else if (tool === "circle" || tool === "oval") {
+      } else if (tool === "oval" || tool === "circle") {
         const created = {
           id: `obj_${Date.now()}`,
-          name: `Circle_${objects.length + 1}`,
-          type: "circle",
+          name: `Oval_${objects.length + 1}`,
+          type: "oval",
           x: Math.round(pos.x),
           y: Math.round(pos.y),
-          radius: 35,
+          radius: 36,
           scaleX: 1,
           scaleY: 1,
           rotation: 0,
-          alpha: 1,
-          fill: this.project.fillColor || "#00A8FF",
-          stroke: this.project.strokeColor || "#111111",
-          lineWidth: this.project.strokeWidth || 2,
+          alpha: this.project.toolAlpha ?? 1,
+          fill: this.project.fillColor,
+          stroke: this.project.strokeColor,
+          lineWidth: this.project.strokeSize || 4,
         };
         objects.push(created);
         this.selectedObject = created;
@@ -588,31 +687,31 @@ class TweenLabStudio {
           scaleX: 1,
           scaleY: 1,
           rotation: 0,
-          alpha: 1,
-          stroke: this.project.strokeColor || "#111111",
-          lineWidth: this.project.strokeWidth || 2,
+          alpha: this.project.toolAlpha ?? 1,
+          stroke: this.project.strokeColor,
+          lineWidth: this.project.strokeSize || 4,
         };
         objects.push(created);
         this.selectedObject = created;
         this.pushUndoState();
         this.syncInspectorUI();
         this.render();
-      } else if (tool === "brush" || tool === "pen") {
+      } else if (tool === "brush" || tool === "pencil") {
         const created = {
           id: `obj_${Date.now()}`,
           name: `Stroke_${objects.length + 1}`,
           type: "path",
           x: Math.round(pos.x),
           y: Math.round(pos.y),
-          width: 20,
-          height: 20,
+          width: 16,
+          height: 16,
           points: [{ x: Math.round(pos.x), y: Math.round(pos.y) }],
           scaleX: 1,
           scaleY: 1,
           rotation: 0,
-          alpha: 1,
-          stroke: this.project.strokeColor || "#111111",
-          lineWidth: tool === "brush" ? 8 : this.project.strokeWidth || 2,
+          alpha: this.project.toolAlpha ?? 1,
+          stroke: this.project.strokeColor,
+          lineWidth: tool === "brush" ? Math.max(8, this.project.strokeSize || 8) : this.project.strokeSize || 2,
         };
         objects.push(created);
         this.selectedObject = created;
@@ -625,6 +724,7 @@ class TweenLabStudio {
             if (this.selectedObject === objects[i]) this.selectedObject = null;
             objects.splice(i, 1);
             this.pushUndoState();
+            this.syncInspectorUI();
             this.render();
             break;
           }
@@ -632,8 +732,9 @@ class TweenLabStudio {
       } else if (tool === "fill") {
         for (let i = objects.length - 1; i >= 0; i--) {
           if (this.hitTestObject(objects[i], pos.x, pos.y)) {
-            objects[i].fill = this.project.fillColor || "#00A8FF";
+            objects[i].fill = this.project.fillColor;
             this.pushUndoState();
+            this.syncInspectorUI();
             this.render();
             break;
           }
@@ -643,42 +744,58 @@ class TweenLabStudio {
           if (this.hitTestObject(objects[i], pos.x, pos.y)) {
             if (objects[i].fill) this.project.fillColor = objects[i].fill;
             if (objects[i].stroke) this.project.strokeColor = objects[i].stroke;
+            this.syncInspectorUI();
             this.setTool("select");
-            this.log(`Picked color ${this.project.fillColor}.`);
+            this.log(`Picked fill ${this.project.fillColor}.`);
             break;
           }
         }
       } else if (tool === "text") {
-        const content = window.prompt("Enter text:", "Text");
-        if (content) {
+        const textVal = window.prompt("Enter text:", "Text");
+        if (textVal) {
+          const sz = this.project.fontSize || 28;
           const created = {
             id: `obj_${Date.now()}`,
             name: `Text_${objects.length + 1}`,
             type: "text",
-            text: content,
+            text: textVal,
+            fontSize: sz,
             x: Math.round(pos.x),
             y: Math.round(pos.y),
-            width: Math.max(40, content.length * 9),
-            height: 24,
+            width: Math.max(40, Math.round(textVal.length * sz * 0.55)),
+            height: Math.round(sz * 1.2),
             scaleX: 1,
             scaleY: 1,
             rotation: 0,
-            alpha: 1,
-            fill: this.project.strokeColor || "#111111",
-            stroke: this.project.strokeColor || "#111111",
+            alpha: this.project.toolAlpha ?? 1,
+            fill: this.project.strokeColor || "#000000",
+            stroke: this.project.strokeColor || "#000000",
           };
           objects.push(created);
           this.selectedObject = created;
           this.pushUndoState();
+          this.syncInspectorUI();
           this.render();
         }
       } else if (tool === "zoom") {
-        this.setZoom((this.project.zoom || 1) >= 2 ? 1 : (this.project.zoom || 1) + 0.25);
+        const nextZoom = (this.project.zoom || 1) >= 2 ? 1 : Number(((this.project.zoom || 1) + 0.25).toFixed(2));
+        this.setZoom(nextZoom);
+        this.syncInspectorUI();
       }
     });
 
     window.addEventListener("mousemove", (e) => {
       if (!this.dragMode) return;
+
+      if (this.dragMode === "pan" && this.panStart) {
+        const area = this.canvas?.closest(".stage-area");
+        if (area) {
+          area.scrollLeft = this.panStart.scrollLeft - (e.clientX - this.panStart.clientX);
+          area.scrollTop = this.panStart.scrollTop - (e.clientY - this.panStart.clientY);
+        }
+        return;
+      }
+
       const pos = this.getStageMousePos(e);
 
       if (this.dragMode === "draw" && this.activeDrawShape) {
@@ -697,10 +814,12 @@ class TweenLabStudio {
       const obj = this.selectedObject;
 
       if (this.dragMode === "move") {
-        const dx = Math.round(pos.x - this.dragOffsetX) - obj.x;
-        const dy = Math.round(pos.y - this.dragOffsetY) - obj.y;
-        obj.x += dx;
-        obj.y += dy;
+        const nx = Math.round(pos.x - this.dragOffsetX);
+        const ny = Math.round(pos.y - this.dragOffsetY);
+        const dx = nx - obj.x;
+        const dy = ny - obj.y;
+        obj.x = nx;
+        obj.y = ny;
         if (obj.type === "line" && typeof obj.x2 === "number") {
           obj.x2 += dx;
           obj.y2 += dy;
@@ -746,17 +865,25 @@ class TweenLabStudio {
 
     window.addEventListener("mouseup", () => {
       if (!this.dragMode) return;
+      const shouldPush = this.dragMode !== "pan";
       this.dragMode = null;
       this.activeDrawShape = null;
       this.dragStartObj = null;
       this.dragStartBounds = null;
+      this.panStart = null;
       if (this.canvas) {
-        this.canvas.style.cursor = this.canMoveObjects() ? "grab" : "crosshair";
+        this.canvas.style.cursor =
+          this.project.tool === "hand"
+            ? "grab"
+            : this.canMoveObjects()
+            ? "default"
+            : "crosshair";
       }
-      this.pushUndoState();
+      if (shouldPush) this.pushUndoState();
     });
   }
 
+  // --- CodeTween 1 (ActionScript 2.0–inspired, Easy to Understand) ---
   parseCodeTween1(source = this.project.codeTweenSource) {
     const lines = source
       .split(/\r?\n/)
@@ -798,9 +925,9 @@ class TweenLabStudio {
           scaleY: 1,
           rotation: 0,
           alpha: 1,
-          fill: fill || "#00A8FF",
-          stroke: "#111111",
-          lineWidth: 2,
+          fill: fill || "#00a8ff",
+          stroke: "#000000",
+          lineWidth: 3,
         });
         continue;
       }
@@ -821,9 +948,9 @@ class TweenLabStudio {
           scaleY: 1,
           rotation: 0,
           alpha: 1,
-          fill: fill || "#00FF00",
-          stroke: "#111111",
-          lineWidth: 2,
+          fill: fill || "#00ff00",
+          stroke: "#000000",
+          lineWidth: 3,
         });
         continue;
       }
@@ -895,6 +1022,18 @@ class TweenLabStudio {
     if (fd) fd.objects = objs;
   }
 
+  // --- Playback & Frame Navigation ---
+  goToFrame(frameNum) {
+    const clamped = Math.max(1, Math.min(this.project.totalFrames, Number(frameNum) || 1));
+    this.project.currentFrame = clamped;
+    if (this.project.projectType === "codetween1") {
+      this.evaluateCodeTween1();
+    }
+    this.selectedObject = this.getCurrentObjects()[0] || null;
+    this.syncAllUI();
+    this.render();
+  }
+
   play() {
     if (this.project.isPlaying) return;
     this.project.isPlaying = true;
@@ -944,6 +1083,7 @@ class TweenLabStudio {
     else this.play();
   }
 
+  // --- Undo / Redo ---
   pushUndoState() {
     this.undoStack.push(JSON.stringify(this.project));
     if (this.undoStack.length > 60) this.undoStack.shift();
@@ -971,6 +1111,7 @@ class TweenLabStudio {
     this.log("Redo.");
   }
 
+  // --- Rendering ---
   render() {
     if (!this.ctx || !this.canvas) return;
     const ctx = this.ctx;
@@ -980,7 +1121,7 @@ class TweenLabStudio {
     ctx.save();
     ctx.clearRect(0, 0, w, h);
 
-    ctx.fillStyle = this.project.stageColor || "#FFFFFF";
+    ctx.fillStyle = this.project.stageColor || "#ffffff";
     ctx.fillRect(0, 0, w, h);
 
     if (this.project.showGrid) {
@@ -1004,10 +1145,27 @@ class TweenLabStudio {
 
     for (const layer of this.project.layers) {
       if (!layer.visible) continue;
+
+      if (this.project.onionSkin && this.project.currentFrame > 1) {
+        const prevObjs = layer.frames[this.project.currentFrame - 1]?.objects || [];
+        for (const prevObj of prevObjs) {
+          this.drawObject(ctx, { ...prevObj, alpha: 0.22 });
+        }
+      }
+
       const objs = layer.frames[this.project.currentFrame]?.objects || [];
       for (const obj of objs) {
         this.drawObject(ctx, obj);
       }
+    }
+
+    if (this.project.showCamera) {
+      ctx.save();
+      ctx.strokeStyle = "#ff3b30";
+      ctx.setLineDash([6, 4]);
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(12, 12, w - 24, h - 24);
+      ctx.restore();
     }
 
     if (this.selectedObject) {
@@ -1020,8 +1178,8 @@ class TweenLabStudio {
   drawObject(ctx, obj) {
     ctx.save();
     ctx.globalAlpha = Math.max(0, Math.min(1, obj.alpha ?? 1));
-    ctx.fillStyle = obj.fill || "#00A8FF";
-    ctx.strokeStyle = obj.stroke || "#111111";
+    ctx.fillStyle = obj.fill || "#00ff00";
+    ctx.strokeStyle = obj.stroke || "#000000";
     ctx.lineWidth = obj.lineWidth ?? 2;
 
     const sx = obj.scaleX ?? 1;
@@ -1052,9 +1210,10 @@ class TweenLabStudio {
       }
       ctx.stroke();
     } else if (obj.type === "text") {
-      ctx.font = `${Math.round(18 * sy)}px Segoe UI, sans-serif`;
+      const sz = Math.max(8, Math.round((obj.fontSize || 28) * sy));
+      ctx.font = `${sz}px Segoe UI, sans-serif`;
       ctx.textBaseline = "top";
-      ctx.fillStyle = obj.fill || "#111111";
+      ctx.fillStyle = obj.fill || "#000000";
       ctx.fillText(obj.text || "Text", obj.x, obj.y);
     } else {
       const rw = (obj.width ?? 60) * sx;
@@ -1071,14 +1230,14 @@ class TweenLabStudio {
   drawSelectionOverlay(ctx, obj) {
     const b = this.getObjectBounds(obj);
     ctx.save();
-    ctx.strokeStyle = "#00A8FF";
+    ctx.strokeStyle = "#00a8ff";
     ctx.lineWidth = 1.5;
     ctx.strokeRect(b.x - 2, b.y - 2, b.width + 4, b.height + 4);
 
     if (this.isFreeTransform()) {
       const hs = 6;
       for (const h of this.getCornerHandles(obj)) {
-        ctx.fillStyle = "#00FF00";
+        ctx.fillStyle = "#00ff00";
         ctx.strokeStyle = "#000070";
         ctx.lineWidth = 1.5;
         ctx.fillRect(h.x - hs / 2, h.y - hs / 2, hs, hs);
@@ -1088,6 +1247,7 @@ class TweenLabStudio {
     ctx.restore();
   }
 
+  // --- Save / Open / Export ---
   downloadFile(filename, content, mime = "application/json") {
     const blob = new Blob([content], { type: mime });
     const url = URL.createObjectURL(blob);
@@ -1106,32 +1266,6 @@ class TweenLabStudio {
     this.log("Saved project JSON.");
   }
 
-  openProjectFile() {
-    const input = document.createElement("input");
-    input.type = "file";
-    input.accept = ".json";
-    input.addEventListener("change", () => {
-      const file = input.files?.[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = () => {
-        try {
-          const parsed = JSON.parse(String(reader.result));
-          this.project = { ...createEmptyProject("animation"), ...parsed };
-          this.selectedObject = this.getCurrentObjects()[0] || null;
-          this.pushUndoState();
-          this.syncAllUI();
-          this.render();
-          this.log(`Opened ${file.name}.`);
-        } catch {
-          this.log("Failed to open JSON file.");
-        }
-      };
-      reader.readAsText(file);
-    });
-    input.click();
-  }
-
   exportPNG() {
     if (!this.canvas) return;
     const prevSel = this.selectedObject;
@@ -1145,7 +1279,7 @@ class TweenLabStudio {
     a.href = url;
     a.download = `${this.project.title || "stage"}_f${this.project.currentFrame}.png`;
     a.click();
-    this.log("Exported PNG frame.");
+    this.log("Exported PNG.");
   }
 
   exportHTML() {
@@ -1157,17 +1291,19 @@ class TweenLabStudio {
 const data = ${JSON.stringify(this.project)};
 const ctx = document.getElementById("c").getContext("2d");
 let f = 1;
-function draw() {
+setInterval(() => {
   ctx.clearRect(0, 0, data.width, data.height);
   ctx.fillStyle = data.stageColor;
   ctx.fillRect(0, 0, data.width, data.height);
   const objs = data.layers[0]?.frames?.[f]?.objects || [];
   for (const o of objs) {
     ctx.save(); ctx.globalAlpha = o.alpha ?? 1;
-    ctx.fillStyle = o.fill || "#00A8FF"; ctx.strokeStyle = o.stroke || "#111"; ctx.lineWidth = o.lineWidth ?? 2;
-    if (o.type === "circle") {
+    ctx.fillStyle = o.fill || "#00ff00"; ctx.strokeStyle = o.stroke || "#000"; ctx.lineWidth = o.lineWidth ?? 2;
+    if (o.type === "circle" || o.type === "oval") {
       ctx.beginPath(); ctx.ellipse(o.x, o.y, (o.radius||30)*(o.scaleX??1), (o.radius||30)*(o.scaleY??1), 0, 0, Math.PI*2);
       ctx.fill(); ctx.stroke();
+    } else if (o.type === "text") {
+      ctx.font = ((o.fontSize||28)*(o.scaleY??1)) + "px sans-serif"; ctx.fillText(o.text||"", o.x, o.y);
     } else {
       const w = (o.width||60)*(o.scaleX??1), h = (o.height||60)*(o.scaleY??1);
       ctx.fillRect(o.x, o.y, w, h); ctx.strokeRect(o.x, o.y, w, h);
@@ -1175,16 +1311,14 @@ function draw() {
     ctx.restore();
   }
   f = f >= data.totalFrames ? 1 : f + 1;
-}
-setInterval(draw, 1000 / (data.fps || 24));
+}, 1000 / (data.fps || 24));
 </script></body></html>`;
     this.downloadFile(`${this.project.title || "tweenlab_export"}.html`, html, "text/html");
-    this.log("Exported standalone HTML.");
+    this.log("Exported HTML.");
   }
 
   exportSpritesXML() {
-    const objs = this.getCurrentObjects();
-    const subs = objs
+    const subs = this.getCurrentObjects()
       .map((o) => {
         const b = this.getObjectBounds(o);
         return `  <SubTexture name="${o.name}" x="${Math.round(b.x)}" y="${Math.round(b.y)}" width="${Math.round(b.width)}" height="${Math.round(b.height)}" />`;
@@ -1195,186 +1329,518 @@ setInterval(draw, 1000 / (data.fps || 24));
     this.log("Exported Sprites + XML.");
   }
 
-  ensureCodeTweenEditor() {
-    if (document.getElementById("codeTweenEditor")) return;
-    const outputContainer =
-      document.getElementById("outputTabContent") ||
-      document.getElementById("outputPanel") ||
-      document.querySelector(".output-panel");
-    if (!outputContainer) return;
-
-    const wrap = document.createElement("div");
-    wrap.id = "codeTweenDock";
-    Object.assign(wrap.style, {
-      marginTop: "8px",
-      padding: "8px",
-      background: "#16171b",
-      borderTop: "1px solid #333740",
+  // --- UI Sync & Timeline Matrix ---
+  syncDocTabs() {
+    const tabsEl = document.getElementById("docTabs");
+    if (!tabsEl) return;
+    tabsEl.innerHTML = "";
+    this.docs.forEach((doc, i) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `doc-tab${i === this.activeDocIndex ? " active" : ""}`;
+      btn.textContent = doc.title;
+      btn.addEventListener("click", () => {
+        this.activeDocIndex = i;
+        this.selectedObject = this.getCurrentObjects()[0] || null;
+        this.syncAllUI();
+        this.render();
+      });
+      tabsEl.appendChild(btn);
     });
-
-    wrap.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-        <span style="font-size:12px;font-weight:600;color:#00ff00;">CodeTween 1 Script (AS2-Style)</span>
-        <button id="btnRunCodeTween" type="button" style="padding:3px 10px;cursor:pointer;">Run Script</button>
-      </div>
-      <textarea id="codeTweenEditor" rows="6" style="
-        width:100%;box-sizing:border-box;background:#0e0f12;color:#e5e7eb;
-        border:1px solid #333740;font-family:Consolas,monospace;font-size:12px;padding:6px;"></textarea>
-    `;
-    outputContainer.appendChild(wrap);
   }
 
   syncFrameUI() {
-    const text = `Frame ${this.project.currentFrame} / ${this.project.totalFrames} • ${this.project.fps} fps`;
-    document.querySelectorAll("[data-frame-indicator]").forEach((el) => {
-      el.textContent = text;
-    });
-    const footer = Array.from(document.querySelectorAll("div, span, p")).find(
-      (el) => /Frame\s+\d+\s*\/\s*\d+/i.test(el.textContent || "") && el.children.length === 0
-    );
-    if (footer) footer.textContent = text;
+    const readout = document.getElementById("frameReadout");
+    if (readout) {
+      readout.textContent = `Frame ${this.project.currentFrame} / ${this.project.totalFrames} • ${this.project.fps} fps`;
+    }
+
+    const playhead = document.getElementById("playhead");
+    if (playhead) {
+      playhead.style.left = `${(this.project.currentFrame - 1) * 24}px`;
+    }
+
+    const ruler = document.getElementById("timelineRuler");
+    if (ruler) {
+      ruler.innerHTML = "";
+      for (let f = 1; f <= this.project.totalFrames; f++) {
+        const cell = document.createElement("div");
+        cell.className = "ruler-cell";
+        cell.textContent = f === 1 || f % 5 === 0 ? String(f) : "·";
+        cell.style.cursor = "pointer";
+        cell.addEventListener("click", () => this.goToFrame(f));
+        ruler.appendChild(cell);
+      }
+    }
+
+    const layersList = document.getElementById("layersList");
+    if (layersList) {
+      layersList.innerHTML = "";
+      this.project.layers.forEach((layer, idx) => {
+        const row = document.createElement("div");
+        row.className = `layer-row${idx === (this.project.activeLayerIndex || 0) ? " active" : ""}`;
+        row.textContent = layer.name;
+        row.style.cursor = "pointer";
+        row.style.padding = "4px 8px";
+        if (idx === (this.project.activeLayerIndex || 0)) {
+          row.style.background = "rgba(0, 168, 255, 0.25)";
+        }
+        row.addEventListener("click", () => {
+          this.project.activeLayerIndex = idx;
+          this.selectedObject = this.getCurrentObjects()[0] || null;
+          this.syncFrameUI();
+          this.render();
+        });
+        layersList.appendChild(row);
+      });
+    }
+
+    const matrix = document.getElementById("framesMatrix");
+    if (matrix) {
+      matrix.innerHTML = "";
+      for (const layer of this.project.layers) {
+        const track = document.createElement("div");
+        track.className = "frame-track";
+        for (let f = 1; f <= this.project.totalFrames; f++) {
+          const cell = document.createElement("div");
+          cell.className = "frame-cell";
+          const fd = layer.frames[f];
+          if (fd?.isKeyframe) cell.textContent = "●";
+          else if (fd?.objects?.length) cell.textContent = "—";
+          if (f === this.project.currentFrame) {
+            cell.style.background = "rgba(0, 255, 0, 0.2)";
+          }
+          cell.style.cursor = "pointer";
+          cell.addEventListener("click", () => this.goToFrame(f));
+          track.appendChild(cell);
+        }
+        matrix.appendChild(track);
+      }
+    }
   }
 
   syncInspectorUI() {
-    const wInput = document.getElementById("docWidth") || document.querySelector('input[name="width"]');
-    const hInput = document.getElementById("docHeight") || document.querySelector('input[name="height"]');
-    const fpsInput = document.getElementById("docFps") || document.querySelector('input[name="fps"]');
-    if (wInput && document.activeElement !== wInput) wInput.value = this.project.width;
-    if (hInput && document.activeElement !== hInput) hInput.value = this.project.height;
-    if (fpsInput && document.activeElement !== fpsInput) fpsInput.value = this.project.fps;
+    const titleEl = document.getElementById("propDocTitle");
+    if (titleEl) titleEl.textContent = this.project.title;
 
-    const ed = document.getElementById("codeTweenEditor");
-    if (ed && document.activeElement !== ed && ed.value !== this.project.codeTweenSource) {
-      ed.value = this.project.codeTweenSource;
+    const wEl = document.getElementById("docWidth");
+    const hEl = document.getElementById("docHeight");
+    const bgEl = document.getElementById("stageBgColor");
+    const fpsEl = document.getElementById("docFps");
+    const endEl = document.getElementById("docEndFrame");
+    const strokeColEl = document.getElementById("strokeColor");
+    const fillColEl = document.getElementById("fillColor");
+    const strokeSizeEl = document.getElementById("strokeSize");
+    const strokeSizeVal = document.getElementById("strokeSizeVal");
+    const alphaEl = document.getElementById("toolOpacity");
+    const alphaVal = document.getElementById("toolOpacityVal");
+    const fontEl = document.getElementById("fontSize");
+    const zoomSel = document.getElementById("zoomSelect");
+    const chkLoop = document.getElementById("chkLoop");
+    const chkOnion = document.getElementById("chkOnion");
+
+    if (wEl && document.activeElement !== wEl) wEl.value = this.project.width;
+    if (hEl && document.activeElement !== hEl) hEl.value = this.project.height;
+    if (bgEl && document.activeElement !== bgEl) bgEl.value = this.project.stageColor;
+    if (fpsEl && document.activeElement !== fpsEl) fpsEl.value = this.project.fps;
+    if (endEl && document.activeElement !== endEl) endEl.value = this.project.totalFrames;
+    if (strokeColEl && document.activeElement !== strokeColEl) strokeColEl.value = this.project.strokeColor;
+    if (fillColEl && document.activeElement !== fillColEl) fillColEl.value = this.project.fillColor;
+    if (strokeSizeEl && document.activeElement !== strokeSizeEl) strokeSizeEl.value = this.project.strokeSize;
+    if (strokeSizeVal) strokeSizeVal.textContent = `${this.project.strokeSize}px`;
+    if (alphaEl && document.activeElement !== alphaEl) alphaEl.value = this.project.toolAlpha;
+    if (alphaVal) alphaVal.textContent = `${Math.round((this.project.toolAlpha ?? 1) * 100)}%`;
+    if (fontEl && document.activeElement !== fontEl) fontEl.value = this.project.fontSize;
+    if (zoomSel) zoomSel.value = String(this.project.zoom || 1);
+    if (chkLoop) chkLoop.checked = Boolean(this.project.loop);
+    if (chkOnion) chkOnion.checked = Boolean(this.project.onionSkin);
+
+    const objBody = document.getElementById("objectInspectorBody");
+    if (objBody) {
+      if (!this.selectedObject) {
+        objBody.innerHTML = `<p class="muted">Select an object with Free Transform (V or Q) to resize or rotate.</p>`;
+      } else {
+        const o = this.selectedObject;
+        objBody.innerHTML = `
+          <div class="prop-row"><label>Name</label><span>${o.name}</span></div>
+          <div class="prop-row"><label>X</label><span>${Math.round(o.x)}</span><label>Y</label><span>${Math.round(o.y)}</span></div>
+          <div class="prop-row"><label>ScaleX</label><span>${o.scaleX ?? 1}</span><label>ScaleY</label><span>${o.scaleY ?? 1}</span></div>
+          <div class="prop-row"><label>Alpha</label><span>${Math.round((o.alpha ?? 1) * 100)}%</span></div>
+        `;
+      }
     }
+  }
+
+  ensureCodeTweenConsoleHelper() {
+    const outPanel = document.getElementById("tl-output");
+    if (!outPanel || document.getElementById("codeTweenBox")) return;
+
+    const box = document.createElement("div");
+    box.id = "codeTweenBox";
+    Object.assign(box.style, {
+      padding: "8px 12px",
+      borderBottom: "1px solid #333",
+      background: "#14161a",
+    });
+    box.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+        <strong style="font-size:12px;color:#00ff00;">CodeTween 1 Script (AS2-Style)</strong>
+        <button type="button" id="btnRunCodeTween1" style="padding:2px 10px;cursor:pointer;">Run CodeTween 1</button>
+      </div>
+      <textarea id="codeTweenScriptArea" rows="5" style="
+        width:100%;box-sizing:border-box;background:#0b0c0f;color:#e5e7eb;
+        border:1px solid #333;font-family:Consolas,monospace;font-size:12px;padding:6px;"></textarea>
+    `;
+    outPanel.insertBefore(box, outPanel.firstChild);
+
+    const area = document.getElementById("codeTweenScriptArea");
+    area.value = this.project.codeTweenSource;
+    area.addEventListener("input", () => {
+      this.project.codeTweenSource = area.value;
+      if (this.project.projectType === "codetween1") {
+        this.evaluateCodeTween1();
+        this.render();
+      }
+    });
+
+    document.getElementById("btnRunCodeTween1").addEventListener("click", () => {
+      this.project.projectType = "codetween1";
+      this.evaluateCodeTween1();
+      this.syncAllUI();
+      this.render();
+      this.log("Ran CodeTween 1 script.");
+    });
   }
 
   syncAllUI() {
     this.syncStageSize();
+    this.syncDocTabs();
     this.syncFrameUI();
     this.syncInspectorUI();
+    const area = document.getElementById("codeTweenScriptArea");
+    if (area && document.activeElement !== area) {
+      area.value = this.project.codeTweenSource;
+    }
   }
 
-  bindStudioUI() {
-    const byLabel = (label) =>
-      Array.from(document.querySelectorAll("button")).find(
-        (b) => (b.textContent || "").trim().toLowerCase() === label.toLowerCase()
-      );
+  bindAllControls() {
+    this.ensureCodeTweenConsoleHelper();
 
-    const onClick = (el, fn) => {
+    // Top bar & action buttons
+    document.querySelectorAll("[data-action]").forEach((btn) => {
+      const action = btn.getAttribute("data-action");
+      btn.addEventListener("click", () => {
+        switch (action) {
+          case "new-doc":
+            this.openNewDocumentModal(true);
+            break;
+          case "load-tl": {
+            const input = document.getElementById("projectFileInput");
+            if (input) input.click();
+            break;
+          }
+          case "save-tl":
+          case "save-json":
+            this.saveProjectJSON();
+            break;
+          case "undo":
+            this.undo();
+            break;
+          case "redo":
+            this.redo();
+            break;
+          case "free-transform":
+            this.setTool(this.isFreeTransform() ? "select" : "transform");
+            break;
+          case "toggle-grid":
+            this.project.showGrid = !this.project.showGrid;
+            this.render();
+            this.log(`Grid ${this.project.showGrid ? "ON" : "OFF"}.`);
+            break;
+          case "play-pause":
+            this.togglePlay();
+            break;
+          case "about-tweenlab":
+            alert(
+              "TweenLab v2.0.4 by TearDropGaming\nAnimation & CodeTween 1 Studio.\nFree & open-source; optional Patreon & Buy Me a Coffee support."
+            );
+            break;
+          case "export-png":
+            this.exportPNG();
+            break;
+          case "export-html":
+            this.exportHTML();
+            break;
+          case "export-spritesheet":
+            this.exportSpritesXML();
+            break;
+          case "insert-keyframe":
+            this.insertKeyframe(false);
+            break;
+          case "insert-blank-keyframe":
+            this.insertKeyframe(true);
+            break;
+          case "insert-frame":
+            this.insertFrames(1);
+            break;
+          case "remove-frame":
+            this.removeFrames(1);
+            break;
+          case "clear-frame":
+            this.clearCurrentFrame();
+            break;
+          case "toggle-tween":
+            this.toggleMotionTween();
+            break;
+          default:
+            this.log(`Action "${action}" triggered.`);
+        }
+      });
+    });
+
+    // Add tab button
+    const btnAddTab = document.getElementById("btnAddTab");
+    if (btnAddTab) btnAddTab.addEventListener("click", () => this.openNewDocumentModal(true));
+
+    // File open & image import
+    const projInput = document.getElementById("projectFileInput");
+    if (projInput) {
+      projInput.addEventListener("change", () => {
+        const file = projInput.files?.[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          try {
+            const parsed = JSON.parse(String(reader.result));
+            this.project = { ...createProjectData("animation"), ...parsed };
+            this.selectedObject = this.getCurrentObjects()[0] || null;
+            this.pushUndoState();
+            this.syncAllUI();
+            this.render();
+            this.log(`Opened ${file.name}.`);
+          } catch {
+            this.log(`Could not parse ${file.name}.`);
+          }
+        };
+        reader.readAsText(file);
+        projInput.value = "";
+      });
+    }
+
+    const imgInput = document.getElementById("imgFileInput");
+    const btnImportImg = document.getElementById("btnImportImg");
+    if (btnImportImg && imgInput) {
+      btnImportImg.addEventListener("click", () => imgInput.click());
+      imgInput.addEventListener("change", () => {
+        const file = imgInput.files?.[0];
+        if (!file) return;
+        this.project.library.push({ name: file.name, type: "image" });
+        const list = document.getElementById("libraryList");
+        if (list) {
+          const li = document.createElement("li");
+          li.textContent = file.name;
+          list.appendChild(li);
+        }
+        this.log(`Imported "${file.name}" into Library.`);
+        imgInput.value = "";
+      });
+    }
+
+    // Left tool dock
+    document.querySelectorAll(".tool-btn[data-tool]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this.setTool(btn.getAttribute("data-tool"));
+      });
+    });
+
+    // Swatches & swap
+    const strokeCol = document.getElementById("strokeColor");
+    const fillCol = document.getElementById("fillColor");
+    const swapBtn = document.getElementById("btnSwapColors");
+    if (strokeCol) strokeCol.addEventListener("input", () => (this.project.strokeColor = strokeCol.value));
+    if (fillCol) fillCol.addEventListener("input", () => (this.project.fillColor = fillCol.value));
+    if (swapBtn) {
+      swapBtn.addEventListener("click", () => {
+        const tmp = this.project.strokeColor;
+        this.project.strokeColor = this.project.fillColor;
+        this.project.fillColor = tmp;
+        this.syncInspectorUI();
+      });
+    }
+
+    // Zoom controls
+    const btnCenter = document.getElementById("btnCenterStage");
+    const zoomSel = document.getElementById("zoomSelect");
+    if (btnCenter) {
+      btnCenter.addEventListener("click", () => {
+        this.setZoom(1);
+        this.syncInspectorUI();
+      });
+    }
+    if (zoomSel) {
+      zoomSel.addEventListener("change", () => this.setZoom(Number(zoomSel.value)));
+    }
+
+    // Inspector tabs & sub-tabs
+    document.querySelectorAll(".insp-tab[data-panel]").forEach((tab) => {
+      tab.addEventListener("click", () => {
+        const panel = tab.getAttribute("data-panel");
+        document.querySelectorAll(".insp-tab").forEach((t) => t.classList.toggle("active", t === tab));
+        document.querySelectorAll(".insp-content").forEach((c) => {
+          c.classList.toggle("active", c.id === `panel-${panel}`);
+        });
+      });
+    });
+
+    document.querySelectorAll(".sub-tab[data-sub]").forEach((tab) => {
+      tab.addEventListener("click", () => {
+        const sub = tab.getAttribute("data-sub");
+        document.querySelectorAll(".sub-tab").forEach((t) => t.classList.toggle("active", t === tab));
+        document.querySelectorAll(".sub-panel").forEach((p) => {
+          p.classList.toggle("active", p.id === `sub-${sub}`);
+        });
+      });
+    });
+
+    // Document & Tool settings inputs
+    const docW = document.getElementById("docWidth");
+    const docH = document.getElementById("docHeight");
+    const stageBg = document.getElementById("stageBgColor");
+    const docFps = document.getElementById("docFps");
+    const docEnd = document.getElementById("docEndFrame");
+    const strokeSz = document.getElementById("strokeSize");
+    const alphaIn = document.getElementById("toolOpacity");
+    const fontIn = document.getElementById("fontSize");
+
+    if (docW) {
+      docW.addEventListener("change", () => {
+        this.project.width = Math.max(100, Number(docW.value) || DEFAULT_WIDTH);
+        this.syncStageSize();
+        this.render();
+      });
+    }
+    if (docH) {
+      docH.addEventListener("change", () => {
+        this.project.height = Math.max(100, Number(docH.value) || DEFAULT_HEIGHT);
+        this.syncStageSize();
+        this.render();
+      });
+    }
+    if (stageBg) {
+      stageBg.addEventListener("input", () => {
+        this.project.stageColor = stageBg.value;
+        this.render();
+      });
+    }
+    if (docFps) {
+      docFps.addEventListener("change", () => {
+        this.project.fps = Math.max(1, Math.min(120, Number(docFps.value) || DEFAULT_FPS));
+        this.syncFrameUI();
+      });
+    }
+    if (docEnd) {
+      docEnd.addEventListener("change", () => {
+        const targetEnd = Math.max(1, Math.min(120, Number(docEnd.value) || 48));
+        if (targetEnd > this.project.totalFrames) {
+          this.insertFrames(targetEnd - this.project.totalFrames);
+        } else if (targetEnd < this.project.totalFrames) {
+          this.removeFrames(this.project.totalFrames - targetEnd);
+        }
+      });
+    }
+    if (strokeSz) {
+      strokeSz.addEventListener("input", () => {
+        this.project.strokeSize = Number(strokeSz.value) || 4;
+        this.syncInspectorUI();
+      });
+    }
+    if (alphaIn) {
+      alphaIn.addEventListener("input", () => {
+        this.project.toolAlpha = Number(alphaIn.value) || 1;
+        this.syncInspectorUI();
+      });
+    }
+    if (fontIn) {
+      fontIn.addEventListener("change", () => {
+        this.project.fontSize = Math.max(8, Number(fontIn.value) || 28);
+      });
+    }
+
+    // Presets
+    document.querySelectorAll("[data-preset]").forEach((btn) => {
+      btn.addEventListener("click", () => this.addPresetShape(btn.getAttribute("data-preset")));
+    });
+
+    // Bottom tabs (Timeline / Output)
+    document.querySelectorAll(".tl-tab[data-tlpanel]").forEach((tab) => {
+      tab.addEventListener("click", () => {
+        const panel = tab.getAttribute("data-tlpanel");
+        document.querySelectorAll(".tl-tab").forEach((t) => t.classList.toggle("active", t === tab));
+        document.querySelectorAll(".timeline-body").forEach((b) => {
+          b.classList.toggle("active", b.id === `tl-${panel}`);
+        });
+      });
+    });
+
+    // Timeline transport & layer buttons
+    const onEl = (id, fn) => {
+      const el = document.getElementById(id);
       if (el) el.addEventListener("click", fn);
     };
 
-    onClick(document.getElementById("btnNew") || byLabel("New"), () =>
-      this.openNewProjectWizard(true)
-    );
-    onClick(document.getElementById("btnOpen") || byLabel("Open"), () => this.openProjectFile());
-    onClick(document.getElementById("btnSave") || byLabel("Save"), () => this.saveProjectJSON());
-    onClick(document.getElementById("btnUndo") || byLabel("Undo"), () => this.undo());
-    onClick(document.getElementById("btnRedo") || byLabel("Redo"), () => this.redo());
-    onClick(document.getElementById("btnFreeTransform") || byLabel("Free Transform"), () =>
-      this.setTool(this.isFreeTransform() ? "select" : "freeTransform")
-    );
-    onClick(document.getElementById("btnGrid") || byLabel("Grid"), () => {
-      this.project.showGrid = !this.project.showGrid;
+    onEl("btnAddLayer", () => this.addLayer());
+    onEl("btnDelLayer", () => this.deleteLayer());
+    onEl("btnFirstFrame", () => this.goToFrame(1));
+    onEl("btnPrevFrame", () => this.goToFrame(this.project.currentFrame - 1));
+    onEl("btnPlayPause", () => this.togglePlay());
+    onEl("btnNextFrame", () => this.goToFrame(this.project.currentFrame + 1));
+    onEl("btnCameraToggle", () => {
+      this.project.showCamera = !this.project.showCamera;
       this.render();
-    });
-    onClick(document.getElementById("btnPlay") || byLabel("Play"), () => this.togglePlay());
-    onClick(document.getElementById("btnAbout") || byLabel("About"), () =>
-      alert(
-        "TweenLab v2.0.4 by TearDropGaming\nFree, open-source animation & CodeTween 1 studio.\nSupported by optional Patreon & Buy Me a Coffee donations."
-      )
-    );
-
-    // Timeline buttons
-    onClick(byLabel("Keyframe"), () => this.insertKeyframe(false));
-    onClick(byLabel("Blank Key"), () => this.insertKeyframe(true));
-    onClick(byLabel("+ Frame"), () => this.addFrames(1));
-    onClick(byLabel("- Frame"), () => this.removeFrame());
-    onClick(byLabel("Clear"), () => this.clearCurrentFrame());
-    onClick(byLabel("Tween"), () => this.addTweenBetweenKeyframes());
-
-    // Publish buttons
-    onClick(byLabel("PNG"), () => this.exportPNG());
-    onClick(byLabel("JSON"), () => this.saveProjectJSON());
-    onClick(byLabel("HTML"), () => this.exportHTML());
-    onClick(byLabel("Sprites + XML"), () => this.exportSpritesXML());
-
-    // Tool rail buttons
-    const toolMap = [
-      { keys: ["select", "arrow", "pointer"], tool: "select" },
-      { keys: ["free transform", "freetransform", "transform"], tool: "freeTransform" },
-      { keys: ["rect", "rectangle", "square", "box"], tool: "rect" },
-      { keys: ["circle", "oval", "ellipse"], tool: "circle" },
-      { keys: ["line"], tool: "line" },
-      { keys: ["brush"], tool: "brush" },
-      { keys: ["pen", "pencil"], tool: "pen" },
-      { keys: ["eraser", "erase"], tool: "eraser" },
-      { keys: ["fill", "bucket"], tool: "fill" },
-      { keys: ["eyedropper", "picker", "dropper"], tool: "eyedropper" },
-      { keys: ["hand", "pan"], tool: "hand" },
-      { keys: ["zoom", "magnifier"], tool: "zoom" },
-      { keys: ["text", "type"], tool: "text" },
-    ];
-
-    document.querySelectorAll("button, [role='button'], .tool-btn, [data-tool]").forEach((el) => {
-      if (el.closest("#tweenlab-type-modal")) return;
-      const explicitTool = el.getAttribute("data-tool");
-      if (explicitTool) {
-        el.addEventListener("click", () => this.setTool(explicitTool));
-        return;
-      }
-      const label = (
-        el.getAttribute("title") ||
-        el.getAttribute("aria-label") ||
-        el.textContent ||
-        ""
-      )
-        .trim()
-        .toLowerCase();
-      if (!label) return;
-      const match = toolMap.find((entry) => entry.keys.some((k) => label.includes(k)));
-      if (match) {
-        el.addEventListener("click", () => this.setTool(match.tool));
-      }
+      this.log(`Camera guide ${this.project.showCamera ? "ON" : "OFF"}.`);
     });
 
-    // Zoom dropdown
-    document.querySelectorAll("select").forEach((sel) => {
-      const hasZoomOption = Array.from(sel.options).some((o) => o.textContent.includes("%"));
-      if (hasZoomOption) {
-        sel.addEventListener("change", () => {
-          const pct = parseFloat(sel.value || sel.options[sel.selectedIndex]?.textContent || "100");
-          if (Number.isFinite(pct) && pct > 0) this.setZoom(pct / 100);
-        });
-      }
-    });
-
-    // CodeTween 1 editor
-    const editor = document.getElementById("codeTweenEditor");
-    if (editor) {
-      editor.value = this.project.codeTweenSource;
-      editor.addEventListener("input", () => {
-        this.project.codeTweenSource = editor.value;
-        if (this.project.projectType === "codetween1") {
-          this.evaluateCodeTween1();
-          this.render();
-        }
-      });
-    }
-
-    const runCodeBtn = document.getElementById("btnRunCodeTween");
-    if (runCodeBtn) {
-      runCodeBtn.addEventListener("click", () => {
-        if (this.project.projectType !== "codetween1") {
-          this.project.projectType = "codetween1";
-        }
-        this.evaluateCodeTween1();
-        this.syncAllUI();
+    const chkLoop = document.getElementById("chkLoop");
+    const chkOnion = document.getElementById("chkOnion");
+    if (chkLoop) chkLoop.addEventListener("change", () => (this.project.loop = chkLoop.checked));
+    if (chkOnion) {
+      chkOnion.addEventListener("change", () => {
+        this.project.onionSkin = chkOnion.checked;
         this.render();
-        this.log("Executed CodeTween 1 script.");
       });
     }
+
+    // Keyboard shortcuts
+    window.addEventListener("keydown", (e) => {
+      if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
+      if (e.key === "v" || e.key === "V") this.setTool("select");
+      else if (e.key === "q" || e.key === "Q") this.setTool("transform");
+      else if (e.key === "b" || e.key === "B") this.setTool("brush");
+      else if (e.key === "y" || e.key === "Y") this.setTool("pencil");
+      else if (e.key === "n" || e.key === "N") this.setTool("line");
+      else if (e.key === "r" || e.key === "R") this.setTool("rect");
+      else if (e.key === "o" || e.key === "O") this.setTool("oval");
+      else if (e.key === "t" || e.key === "T") this.setTool("text");
+      else if (e.key === "k" || e.key === "K") this.setTool("fill");
+      else if (e.key === "i" || e.key === "I") this.setTool("eyedropper");
+      else if (e.key === "e" || e.key === "E") this.setTool("eraser");
+      else if (e.key === "h" || e.key === "H") this.setTool("hand");
+      else if (e.key === "z" || e.key === "Z") this.setTool("zoom");
+      else if (e.key === "F6") {
+        e.preventDefault();
+        this.insertKeyframe(false);
+      } else if (e.key === "F7") {
+        e.preventDefault();
+        this.insertKeyframe(true);
+      } else if (e.key === "F5") {
+        e.preventDefault();
+        this.insertFrames(1);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (e.shiftKey) this.redo();
+        else this.undo();
+      }
+    });
   }
 }
 
@@ -1383,5 +1849,5 @@ window.TweenLabEngine = TweenLabStudio;
 window.TweenLabApp = TweenLabStudio;
 
 document.addEventListener("DOMContentLoaded", () => {
-  window.tweenLab = new TweenLabStudio();
+  window.tweenLab = new TweenLabStudio("stageCanvas");
 });
