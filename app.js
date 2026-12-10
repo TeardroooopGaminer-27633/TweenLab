@@ -81,7 +81,7 @@ function createProjectData(projectType = "animation") {
     toolAlpha: 1,
     fontSize: 28,
     codeTweenSource: [
-      `// CodeTween 1 — ActionScript 2.0 inspired, easy to understand`,
+      `// CodeTween 1 — easy to understand`,
       `fps(24)`,
       `stageSize(800, 500)`,
       `createCircle("ball", 160, 220, 32, "#00ff00")`,
